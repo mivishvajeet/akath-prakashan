@@ -3,6 +3,13 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  updateProfile,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  ConfirmationResult,
   signOut as firebaseSignOut,
   onAuthStateChanged,
   User as FirebaseUser,
@@ -20,7 +27,14 @@ import {
   onSnapshot,
   query,
   where,
+  limit,
 } from 'firebase/firestore';
+import {
+  getStorage,
+  ref as storageRef,
+  uploadBytes,
+  getDownloadURL,
+} from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   PublicUserProfile,
@@ -28,18 +42,29 @@ import {
   OrderRecord,
   ManuscriptSubmission,
   BookReviewRecord,
+  CartItemInput,
+  BookRecord,
+  EditorialArticle,
+  AuthorApplicationRecord,
 } from '../types/publishing';
 
 // ============================================================================
-// 1. INITIALIZE FIREBASE APP, FIRESTORE & AUTH
+// 1. INITIALIZE FIREBASE APP, FIRESTORE, AUTH & CLOUD STORAGE
 // ============================================================================
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+// Matches deployed firestore.rules isVerifiedUser(): email_verified OR phone_number verified
+export function isVerifiedFirebaseUser(user: FirebaseUser | null): user is FirebaseUser {
+  if (!user) return false;
+  return Boolean(user.emailVerified || (user.phoneNumber && user.phoneNumber.trim().length >= 10));
+}
 
 // ============================================================================
 // 2. MANDATORY FIRESTORE ERROR HANDLER (FIREBASE-INTEGRATION-RPC SPEC)
@@ -62,6 +87,7 @@ export interface FirestoreErrorInfo {
     userId?: string | null;
     email?: string | null;
     emailVerified?: boolean | null;
+    phoneNumber?: string | null;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
     providerInfo?: {
@@ -82,6 +108,7 @@ export function handleFirestoreError(
       userId: auth.currentUser?.uid,
       email: auth.currentUser?.email,
       emailVerified: auth.currentUser?.emailVerified,
+      phoneNumber: auth.currentUser?.phoneNumber,
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
       providerInfo:
@@ -149,35 +176,50 @@ function truncateStr(val: string | undefined | null, maxLen: number): string {
   return String(val).trim().slice(0, maxLen);
 }
 
+function isBootstrappedAdminClient(user: FirebaseUser | null): boolean {
+  return Boolean(
+    user &&
+      user.emailVerified &&
+      user.email?.toLowerCase() === 'vishudhawle11111@gmail.com'
+  );
+}
+
 // ============================================================================
-// 5. CLOUD FIRESTORE SYNCHRONIZATION HELPERS
+// 5. CLOUD FIRESTORE SYNCHRONIZATION HELPERS (QUOTA-BOUNDED)
 // ============================================================================
 
 export async function syncUserProfileToCloud(
   profile: PublicUserProfile
 ): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
 
   const uid = sanitizeId(currentUser.uid, 'usr');
   const path = `users/${uid}`;
   const nowIso = new Date().toISOString();
 
-  const allowedRole =
-    currentUser.email === 'vishudhawle11111@gmail.com'
-      ? 'admin'
-      : profile.role === 'reader'
-      ? 'reader'
-      : 'reader';
+  const allowedRole = isBootstrappedAdminClient(currentUser) ? 'admin' : 'reader';
+  const normalizedPhone = (profile.phone || currentUser.phoneNumber || '')
+    .replace(/\D/g, '')
+    .slice(-10);
 
   const payload: Record<string, unknown> = {
     id: uid,
     ownerUid: uid,
-    name: truncateStr(profile.name || currentUser.displayName || 'Akath Reader', 120),
-    email: truncateStr(profile.email || currentUser.email || '', 254),
+    name: truncateStr(
+      profile.name || currentUser.displayName || 'Akath Reader',
+      120
+    ),
+    email: truncateStr(
+      profile.email ||
+        currentUser.email ||
+        (normalizedPhone ? `phone.${normalizedPhone}@users.akathpublication.in` : ''),
+      254
+    ),
     role: allowedRole,
     accountStatus: 'active',
-    emailVerified: true,
+    emailVerified: Boolean(currentUser.emailVerified),
+    phoneVerified: Boolean(currentUser.phoneNumber),
     wishlistBookIds: Array.isArray(profile.wishlistBookIds)
       ? profile.wishlistBookIds
           .filter((id) => typeof id === 'string' && id.length <= 128)
@@ -187,8 +229,8 @@ export async function syncUserProfileToCloud(
     updatedAt: truncateStr(nowIso, 64),
   };
 
-  if (profile.phone && INDIAN_PHONE_PATTERN.test(profile.phone.trim())) {
-    payload.phone = profile.phone.trim();
+  if (INDIAN_PHONE_PATTERN.test(normalizedPhone)) {
+    payload.phone = normalizedPhone;
   }
   if (profile.city && profile.city.trim()) {
     payload.city = truncateStr(profile.city, 80);
@@ -218,11 +260,65 @@ export async function syncUserProfileToCloud(
   }
 }
 
+export async function syncCartSessionToCloud(
+  items: CartItemInput[]
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
+
+  const uid = sanitizeId(currentUser.uid, 'usr');
+  const path = `cart_sessions/${uid}`;
+  const cleanItems = (Array.isArray(items) ? items : [])
+    .filter((i) => i && typeof i.bookId === 'string' && Number(i.quantity) >= 1)
+    .slice(0, 30)
+    .map((i) => ({
+      bookId: sanitizeId(i.bookId, 'book'),
+      quantity: Math.min(20, Math.max(1, Math.floor(Number(i.quantity)))),
+    }));
+
+  try {
+    await setDoc(doc(db, 'cart_sessions', uid), {
+      id: uid,
+      userId: uid,
+      items: cleanItems,
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function fetchCloudCartSession(): Promise<CartItemInput[]> {
+  const currentUser = auth.currentUser;
+  if (!isVerifiedFirebaseUser(currentUser)) return [];
+
+  const uid = sanitizeId(currentUser.uid, 'usr');
+  const path = `cart_sessions/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'cart_sessions', uid));
+    if (!snap.exists()) return [];
+    const data = snap.data();
+    if (!Array.isArray(data.items)) return [];
+    return data.items
+      .filter((i: unknown): i is CartItemInput => {
+        if (!i || typeof i !== 'object') return false;
+        const item = i as Record<string, unknown>;
+        return typeof item.bookId === 'string' && Number(item.quantity) >= 1;
+      })
+      .map((i) => ({
+        bookId: String(i.bookId),
+        quantity: Math.min(20, Math.max(1, Math.floor(Number(i.quantity)))),
+      }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
 export async function syncSavedAddressToCloud(
   address: SavedAddress
 ): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
 
   const addressId = sanitizeId(address.id, 'addr');
   const uid = sanitizeId(currentUser.uid, 'usr');
@@ -263,7 +359,7 @@ export async function deleteSavedAddressFromCloud(
   addressId: string
 ): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
 
   const cleanId = sanitizeId(addressId, 'addr');
   const path = `addresses/${cleanId}`;
@@ -299,7 +395,7 @@ export interface FirestoreCloudOrderDoc {
 
 export async function syncOrderToCloud(order: OrderRecord): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
 
   const orderId = sanitizeId(order.id, 'ord');
   const uid = sanitizeId(currentUser.uid, 'usr');
@@ -379,7 +475,7 @@ export async function syncOrderToCloud(order: OrderRecord): Promise<void> {
 
 export async function cancelOrderInCloud(orderId: string): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
 
   const cleanId = sanitizeId(orderId, 'ord');
   const path = `orders/${cleanId}`;
@@ -411,7 +507,7 @@ export function subscribeToUserOrdersFromFirestore(
       unsubscribeSnapshot = null;
     }
 
-    if (!fbUser || !fbUser.emailVerified) {
+    if (!isVerifiedFirebaseUser(fbUser)) {
       onOrdersSnapshot([], {
         active: false,
         uid: null,
@@ -423,7 +519,8 @@ export function subscribeToUserOrdersFromFirestore(
     const uid = sanitizeId(fbUser.uid, 'usr');
     const ordersQuery = query(
       collection(db, 'orders'),
-      where('userId', '==', uid)
+      where('userId', '==', uid),
+      limit(50)
     );
 
     unsubscribeSnapshot = onSnapshot(
@@ -461,10 +558,15 @@ export function subscribeToUserOrdersFromFirestore(
 }
 
 export async function syncManuscriptToCloud(
-  manuscript: ManuscriptSubmission
+  manuscript: ManuscriptSubmission,
+  attachmentMeta?: {
+    attachmentPath?: string;
+    attachmentFileName?: string;
+    attachmentSizeBytes?: number;
+  }
 ): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
 
   const manuscriptId = sanitizeId(manuscript.id, 'ms');
   const uid = sanitizeId(currentUser.uid, 'usr');
@@ -493,9 +595,54 @@ export async function syncManuscriptToCloud(
   if (manuscript.phone) {
     payload.phone = truncateStr(manuscript.phone, 20);
   }
+  if (attachmentMeta?.attachmentPath) {
+    payload.attachmentPath = truncateStr(attachmentMeta.attachmentPath, 300);
+  }
+  if (attachmentMeta?.attachmentFileName) {
+    payload.attachmentFileName = truncateStr(attachmentMeta.attachmentFileName, 160);
+  }
+  if (attachmentMeta?.attachmentSizeBytes) {
+    payload.attachmentSizeBytes = Math.min(
+      15 * 1024 * 1024,
+      Math.max(1, Math.floor(attachmentMeta.attachmentSizeBytes))
+    );
+  }
 
   try {
     await setDoc(doc(db, 'manuscripts', manuscriptId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncAuthorApplicationToCloud(
+  application: AuthorApplicationRecord
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
+
+  const appId = sanitizeId(application.id, 'authapp');
+  const uid = sanitizeId(currentUser.uid, 'usr');
+  const path = `author_applications/${appId}`;
+  const nowIso = new Date().toISOString();
+
+  try {
+    await setDoc(doc(db, 'author_applications', appId), {
+      id: appId,
+      userId: uid,
+      applicantName: truncateStr(application.applicantName || 'Author', 120),
+      applicantEmail: truncateStr(
+        application.applicantEmail || currentUser.email || '',
+        254
+      ),
+      penName: truncateStr(application.penName || application.applicantName, 120),
+      literaryRole: truncateStr(application.literaryRole || 'लेखक', 100),
+      region: truncateStr(application.region || 'महाराष्ट्र', 80),
+      biography: truncateStr(application.biography || 'Akath Prakashan author', 2500),
+      status: 'pending',
+      submittedAt: truncateStr(application.submittedAt || nowIso, 64),
+      updatedAt: truncateStr(nowIso, 64),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -505,7 +652,7 @@ export async function syncReviewToCloud(
   review: BookReviewRecord
 ): Promise<void> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return;
+  if (!isVerifiedFirebaseUser(currentUser)) return;
 
   const reviewId = sanitizeId(review.id, 'rev');
   const uid = sanitizeId(currentUser.uid, 'usr');
@@ -532,20 +679,85 @@ export async function syncReviewToCloud(
   }
 }
 
+// Admin Cloud CMS Sync Helpers (strictly guarded by isBootstrappedAdminClient / firestore.rules isAdmin())
+export async function syncBookToCloud(
+  book: BookRecord,
+  authorName?: string
+): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!isBootstrappedAdminClient(currentUser)) return;
+
+  const bookId = sanitizeId(book.id, 'book');
+  const path = `books/${bookId}`;
+  const nowIso = new Date().toISOString();
+  try {
+    await setDoc(doc(db, 'books', bookId), {
+      id: bookId,
+      slug: sanitizeId(book.slug || bookId, 'book'),
+      title: truncateStr(book.title, 200),
+      authorId: sanitizeId(book.authorId || 'author-akath', 'author'),
+      authorName: truncateStr(authorName || 'Akath Author', 120),
+      price: Math.max(0, Math.min(500000, Number(book.price) || 0)),
+      stock: Math.max(0, Math.min(100000, Math.floor(Number(book.stock) || 0))),
+      reservedStock: 0,
+      lowStockThreshold: 10,
+      category: truncateStr(book.category || 'कादंबरी', 80),
+      publicationStatus:
+        book.publicationStatus === 'draft' ||
+        book.publicationStatus === 'published' ||
+        book.publicationStatus === 'archived'
+          ? book.publicationStatus
+          : 'published',
+      updatedAt: nowIso,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function syncArticleToCloud(article: EditorialArticle): Promise<void> {
+  const currentUser = auth.currentUser;
+  if (!isBootstrappedAdminClient(currentUser)) return;
+
+  const articleId = sanitizeId(article.id, 'art');
+  const path = `articles/${articleId}`;
+  const nowIso = new Date().toISOString();
+  try {
+    await setDoc(doc(db, 'articles', articleId), {
+      id: articleId,
+      slug: sanitizeId(article.slug || articleId, 'art'),
+      title: truncateStr(article.title, 220),
+      categorySlug: truncateStr(article.categorySlug || 'samiksha', 64),
+      workflowStatus:
+        article.workflowStatus === 'draft' ||
+        article.workflowStatus === 'published' ||
+        article.workflowStatus === 'archived'
+          ? article.workflowStatus
+          : 'published',
+      publishedAt: truncateStr(article.publishedAt || nowIso, 64),
+      updatedAt: nowIso,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
 export async function fetchCloudUserBundle(): Promise<{
   profile: Record<string, unknown> | null;
   addresses: Record<string, unknown>[];
   orders: Record<string, unknown>[];
   manuscripts: Record<string, unknown>[];
+  cartItems: CartItemInput[];
 } | null> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.emailVerified) return null;
+  if (!isVerifiedFirebaseUser(currentUser)) return null;
 
   const uid = sanitizeId(currentUser.uid, 'usr');
   let profile: Record<string, unknown> | null = null;
   const addresses: Record<string, unknown>[] = [];
   const orders: Record<string, unknown>[] = [];
   const manuscripts: Record<string, unknown>[] = [];
+  let cartItems: CartItemInput[] = [];
 
   try {
     const userSnap = await getDoc(doc(db, 'users', uid));
@@ -559,7 +771,8 @@ export async function fetchCloudUserBundle(): Promise<{
   try {
     const addrQ = query(
       collection(db, 'addresses'),
-      where('userId', '==', uid)
+      where('userId', '==', uid),
+      limit(20)
     );
     const addrSnaps = await getDocs(addrQ);
     addrSnaps.forEach((docSnap) => {
@@ -570,7 +783,11 @@ export async function fetchCloudUserBundle(): Promise<{
   }
 
   try {
-    const ordQ = query(collection(db, 'orders'), where('userId', '==', uid));
+    const ordQ = query(
+      collection(db, 'orders'),
+      where('userId', '==', uid),
+      limit(50)
+    );
     const ordSnaps = await getDocs(ordQ);
     ordSnaps.forEach((docSnap) => {
       orders.push(docSnap.data() as Record<string, unknown>);
@@ -582,7 +799,8 @@ export async function fetchCloudUserBundle(): Promise<{
   try {
     const msQ = query(
       collection(db, 'manuscripts'),
-      where('authorUserId', '==', uid)
+      where('authorUserId', '==', uid),
+      limit(30)
     );
     const msSnaps = await getDocs(msQ);
     msSnaps.forEach((docSnap) => {
@@ -592,11 +810,96 @@ export async function fetchCloudUserBundle(): Promise<{
     handleFirestoreError(error, OperationType.LIST, 'manuscripts');
   }
 
-  return { profile, addresses, orders, manuscripts };
+  try {
+    cartItems = await fetchCloudCartSession();
+  } catch {
+    cartItems = [];
+  }
+
+  return { profile, addresses, orders, manuscripts, cartItems };
 }
 
 // ============================================================================
-// 6. GOOGLE SIGN-IN POPUP AUTHENTICATION WORKFLOW
+// 6. FIREBASE CLOUD STORAGE UPLOADS (MANUSCRIPTS & BOOK COVERS)
+// ============================================================================
+
+const ALLOWED_MANUSCRIPT_MIMES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/msword',
+  'text/plain',
+]);
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+export interface StorageUploadResult {
+  storagePath: string;
+  downloadUrl: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export async function uploadManuscriptAttachmentToStorage(
+  file: File,
+  referenceCode: string
+): Promise<StorageUploadResult> {
+  if (!ALLOWED_MANUSCRIPT_MIMES.has(file.type)) {
+    throw new Error('Only PDF, DOCX, DOC, or TXT manuscript files are permitted.');
+  }
+  if (file.size <= 0 || file.size > 15 * 1024 * 1024) {
+    throw new Error('Manuscript file size must be between 1 byte and 15 MB.');
+  }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._\-]/g, '_').slice(0, 120);
+  const uid = auth.currentUser?.uid
+    ? sanitizeId(auth.currentUser.uid, 'usr')
+    : 'guest';
+  const cleanRef = sanitizeId(referenceCode || `AKMS-${Date.now()}`, 'AKMS');
+  const storagePath = `manuscripts/${uid}/${cleanRef}/${Date.now()}_${safeName}`;
+  const fileRef = storageRef(storage, storagePath);
+  const snap = await uploadBytes(fileRef, file, {
+    contentType: file.type,
+    customMetadata: {
+      referenceCode: cleanRef,
+      originalName: safeName,
+    },
+  });
+  const downloadUrl = await getDownloadURL(snap.ref);
+  return {
+    storagePath,
+    downloadUrl,
+    fileName: safeName,
+    mimeType: file.type,
+    sizeBytes: file.size,
+  };
+}
+
+export async function uploadBookCoverToStorage(
+  file: File,
+  bookId: string
+): Promise<StorageUploadResult> {
+  if (!ALLOWED_IMAGE_MIMES.has(file.type)) {
+    throw new Error('Only JPEG, PNG, or WebP book cover images are permitted.');
+  }
+  if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
+    throw new Error('Book cover image must be under 5 MB.');
+  }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._\-]/g, '_').slice(0, 100);
+  const cleanBookId = sanitizeId(bookId || 'book', 'book');
+  const storagePath = `covers/${cleanBookId}/${Date.now()}_${safeName}`;
+  const fileRef = storageRef(storage, storagePath);
+  const snap = await uploadBytes(fileRef, file, { contentType: file.type });
+  const downloadUrl = await getDownloadURL(snap.ref);
+  return {
+    storagePath,
+    downloadUrl,
+    fileName: safeName,
+    mimeType: file.type,
+    sizeBytes: file.size,
+  };
+}
+
+// ============================================================================
+// 7. UNIFIED FIREBASE AUTH WORKFLOWS (GOOGLE, EMAIL/PASSWORD, PHONE OTP)
 // ============================================================================
 
 export interface GoogleAuthResult {
@@ -612,7 +915,11 @@ export async function signInWithGooglePopup(): Promise<GoogleAuthResult> {
   const fbUser: FirebaseUser = credential.user;
   const idToken = await fbUser.getIdToken();
   const email = (fbUser.email || '').trim().toLowerCase();
-  const name = (fbUser.displayName || email.split('@')[0] || 'Akath Reader').trim();
+  const name = (
+    fbUser.displayName ||
+    email.split('@')[0] ||
+    'Akath Reader'
+  ).trim();
 
   return {
     uid: fbUser.uid,
@@ -621,6 +928,65 @@ export async function signInWithGooglePopup(): Promise<GoogleAuthResult> {
     emailVerified: Boolean(fbUser.emailVerified),
     idToken,
   };
+}
+
+export async function signInWithEmailPasswordFirebase(
+  email: string,
+  password: string
+): Promise<GoogleAuthResult> {
+  const credential = await signInWithEmailAndPassword(auth, email.trim(), password);
+  const fbUser = credential.user;
+  const idToken = await fbUser.getIdToken();
+  return {
+    uid: fbUser.uid,
+    email: (fbUser.email || email).trim().toLowerCase(),
+    name: fbUser.displayName || email.split('@')[0] || 'Akath Reader',
+    emailVerified: Boolean(fbUser.emailVerified),
+    idToken,
+  };
+}
+
+export async function registerWithEmailPasswordFirebase(
+  name: string,
+  email: string,
+  password: string
+): Promise<GoogleAuthResult> {
+  const credential = await createUserWithEmailAndPassword(
+    auth,
+    email.trim(),
+    password
+  );
+  const fbUser = credential.user;
+  if (name.trim()) {
+    await updateProfile(fbUser, { displayName: name.trim() });
+  }
+  try {
+    await sendEmailVerification(fbUser);
+  } catch {
+    // Non-blocking if email verification delivery is throttled
+  }
+  const idToken = await fbUser.getIdToken();
+  return {
+    uid: fbUser.uid,
+    email: (fbUser.email || email).trim().toLowerCase(),
+    name: name.trim() || email.split('@')[0] || 'Akath Reader',
+    emailVerified: Boolean(fbUser.emailVerified),
+    idToken,
+  };
+}
+
+export async function sendFirebasePhoneOtp(
+  phone10: string,
+  recaptchaContainerId: string
+): Promise<ConfirmationResult> {
+  const clean10 = phone10.replace(/\D/g, '').slice(-10);
+  if (!INDIAN_PHONE_PATTERN.test(clean10)) {
+    throw new Error('Please enter a valid 10-digit Indian mobile number.');
+  }
+  const verifier = new RecaptchaVerifier(auth, recaptchaContainerId, {
+    size: 'invisible',
+  });
+  return signInWithPhoneNumber(auth, `+91${clean10}`, verifier);
 }
 
 export async function signOutFirebaseClient(): Promise<void> {
@@ -634,4 +1000,4 @@ export async function signOutFirebaseClient(): Promise<void> {
 }
 
 export { onAuthStateChanged };
-export type { FirebaseUser };
+export type { FirebaseUser, ConfirmationResult };

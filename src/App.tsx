@@ -40,6 +40,7 @@ import { authFetch, setAuthSessionTokens } from './utils/authSession';
 
 // Shared dynamic chunk loaders for route-based code splitting + hover/focus prefetching
 const loadSearchModal = () => import('./components/SearchModal');
+const loadMiniCartDrawer = () => import('./components/MiniCartDrawer');
 const loadAuthAndRoleViews = () => import('./views/AuthAndRoleViews');
 const loadBooksAndStoreView = () => import('./views/BooksAndStoreView');
 const loadVachankattaView = () => import('./views/VachankattaView');
@@ -49,6 +50,9 @@ const loadAdminAndAuditViews = () => import('./views/AdminAndAuditViews');
 
 const SearchModal = lazy(() =>
   loadSearchModal().then((m) => ({ default: m.SearchModal }))
+);
+const MiniCartDrawer = lazy(() =>
+  loadMiniCartDrawer().then((m) => ({ default: m.MiniCartDrawer }))
 );
 const AuthPageView = lazy(() =>
   loadAuthAndRoleViews().then((m) => ({ default: m.AuthPageView }))
@@ -128,6 +132,9 @@ function prefetchRouteChunk(path: string) {
     clean === '/terms' ||
     clean === '/shipping-returns'
   ) {
+    if (clean === '/cart') {
+      void loadMiniCartDrawer();
+    }
     void loadCommerceAndPolicyViews();
   } else if (clean.startsWith('/admin') || clean === '/audit') {
     void loadAdminAndAuditViews();
@@ -181,6 +188,12 @@ export default function App() {
     normalizeAppRoutePath(window.location.pathname)
   );
   const [searchOpen, setSearchOpen] = useState(false);
+  const [miniCartOpen, setMiniCartOpen] = useState(false);
+  const handleOpenMiniCart = useCallback(() => {
+    setRecentlyAddedBookId(null);
+    setMiniCartOpen(true);
+  }, []);
+  const handleCloseMiniCart = useCallback(() => setMiniCartOpen(false), []);
 
   // Global Cmd+K / Ctrl+K shortcut for keyboard-only search opening/closing
   useEffect(() => {
@@ -513,6 +526,17 @@ export default function App() {
       cancelled = true;
     };
   }, [cartItems, lang, books, authors]);
+
+  // Debounced cloud cart synchronization to Firestore /cart_sessions/{uid}
+  useEffect(() => {
+    if (!authUser) return;
+    const timer = window.setTimeout(() => {
+      void import('./firebase/client')
+        .then((m) => m.syncCartSessionToCloud(cartItems))
+        .catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [authUser, cartItems]);
 
   // Add to cart (merges quantities if already present, respects available stock, cancels stale toast timer)
   const handleAddToCart = useCallback(
@@ -1096,6 +1120,7 @@ export default function App() {
           onPrefetchRoute={prefetchRouteChunk}
           cartCount={totalCartCount}
           onOpenSearch={handleOpenSearch}
+          onOpenMiniCart={handleOpenMiniCart}
           user={authUser}
           onLogout={handleLogout}
           onQuickPersonaSwitch={handleQuickPersonaSwitch}
@@ -1135,8 +1160,23 @@ export default function App() {
           </Suspense>
         )}
 
+        {miniCartOpen && (
+          <Suspense fallback={null}>
+            <MiniCartDrawer
+              isOpen={miniCartOpen}
+              onClose={handleCloseMiniCart}
+              cartItems={cartItems}
+              cartQuote={cartQuote}
+              books={books}
+              onUpdateQuantity={handleUpdateCartQuantity}
+              onRemoveItem={handleRemoveCartItem}
+              onNavigate={navigate}
+            />
+          </Suspense>
+        )}
+
         {/* Interactive Added-to-Bag Floating Mini-Cart Notification Bar */}
-        {recentlyAddedBookId && currentPath !== '/cart' && currentPath !== '/checkout' && (() => {
+        {recentlyAddedBookId && !miniCartOpen && currentPath !== '/cart' && currentPath !== '/checkout' && (() => {
           const addedBook = books.find((b) => b.id === recentlyAddedBookId);
           if (!addedBook) return null;
           const itemInCart = cartItems.find((i) => i.bookId === recentlyAddedBookId);
@@ -1176,7 +1216,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     setRecentlyAddedBookId(null);
-                    navigate('/cart');
+                    setMiniCartOpen(true);
                   }}
                   className="flex-1 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-[#FFFDF7] text-[13px] font-semibold transition-colors cursor-pointer"
                 >

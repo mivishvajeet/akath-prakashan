@@ -1029,6 +1029,7 @@ export const SubmitManuscriptView: React.FC<SubmitManuscriptViewProps> = ({
     fileType: string;
     fileSizeBytes: number;
   } | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -1169,6 +1170,30 @@ export const SubmitManuscriptView: React.FC<SubmitManuscriptViewProps> = ({
       });
 
       if (res.ok && res.submission) {
+        let uploadedMeta:
+          | {
+              attachmentPath?: string;
+              attachmentFileName?: string;
+              attachmentSizeBytes?: number;
+            }
+          | undefined;
+        try {
+          const fbClient = await import('../firebase/client');
+          if (selectedFile) {
+            const uploaded = await fbClient.uploadManuscriptAttachmentToStorage(
+              selectedFile,
+              res.submission.referenceCode
+            );
+            uploadedMeta = {
+              attachmentPath: uploaded.storagePath,
+              attachmentFileName: uploaded.fileName,
+              attachmentSizeBytes: uploaded.sizeBytes,
+            };
+          }
+          await fbClient.syncManuscriptToCloud(res.submission, uploadedMeta);
+        } catch {
+          // Graceful fallback if Firebase Storage bucket rules or auth are not enabled yet
+        }
         setSubmittedRecord(res.submission);
       } else if (res.fieldErrors) {
         setErrors(res.fieldErrors);
@@ -1576,6 +1601,7 @@ export const SubmitManuscriptView: React.FC<SubmitManuscriptViewProps> = ({
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) {
+                      setSelectedFile(f);
                       setFileMeta({
                         fileName: f.name,
                         fileType: f.type || 'application/pdf',

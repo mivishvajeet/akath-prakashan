@@ -28,6 +28,8 @@ import {
   Search,
   Sparkles,
   RefreshCw,
+  Bell,
+  ExternalLink,
 } from 'lucide-react';
 
 // ============================================================================
@@ -54,7 +56,14 @@ export const AdminDashboardView: React.FC<{
 }) => {
   const { lang } = useLanguage();
   const [activeTab, setActiveTab] = useState<
-    'users' | 'authors' | 'books' | 'orders' | 'cms' | 'manuscripts' | 'audit'
+    | 'users'
+    | 'authors'
+    | 'books'
+    | 'orders'
+    | 'cms'
+    | 'manuscripts'
+    | 'notifications'
+    | 'audit'
   >(activeSubRoute === 'overview' ? 'books' : activeSubRoute);
 
   const [userSearch, setUserSearch] = useState('');
@@ -119,6 +128,39 @@ export const AdminDashboardView: React.FC<{
       discountValue: number;
       active: boolean;
     }>;
+    notificationsOutbox?: Array<{
+      id: string;
+      eventType: string;
+      channel: 'email' | 'whatsapp';
+      recipientMasked: string;
+      subject?: string;
+      status: 'queued' | 'sent' | 'failed';
+      retryCount: number;
+      failureReason?: string;
+      payloadSummary: string;
+      whatsappFallbackUrl?: string;
+      createdAt: string;
+      deliveredAt?: string;
+    }>;
+    inventoryTransactions?: Array<{
+      id: string;
+      bookId: string;
+      bookTitle: string;
+      type: 'reserve' | 'deduct' | 'release' | 'manual_adjust';
+      delta: number;
+      resultingStock: number;
+      orderId?: string;
+      reason: string;
+      createdAt: string;
+    }>;
+    lowStockBooks?: Array<{
+      bookId: string;
+      title: string;
+      stock: number;
+      reserved: number;
+      available: number;
+      threshold: number;
+    }>;
     siteConfig?: {
       hero: {
         subheadlineMarathi: string;
@@ -132,6 +174,30 @@ export const AdminDashboardView: React.FC<{
       };
     };
   } | null>(null);
+
+  const handleRetryNotification = async (notifId: string) => {
+    setActionBanner(null);
+    const res = await authFetch(
+      `/api/admin/notifications/${encodeURIComponent(notifId)}/retry`,
+      { method: 'POST' },
+      csrfToken
+    );
+    if (res.ok) {
+      setActionBanner({
+        type: 'success',
+        text:
+          lang === 'mr'
+            ? 'सूचना पुन्हा पाठवण्याचा प्रयत्न नोंदवला गेला.'
+            : 'Notification delivery retry completed.',
+      });
+      void fetchDashboard();
+    } else {
+      setActionBanner({
+        type: 'error',
+        text: 'Unable to retry notification.',
+      });
+    }
+  };
 
   useEffect(() => {
     if (activeSubRoute !== 'overview') {
@@ -785,6 +851,17 @@ export const AdminDashboardView: React.FC<{
                       dashboard.manuscripts.length + dashboard.inquiries.length
                     })`,
               icon: FileText,
+            },
+            {
+              id: 'notifications',
+              path: '/admin',
+              label:
+                lang === 'mr'
+                  ? `ईमेल व व्हॉट्सअ‍ॅप आउटबॉक्स (${
+                      dashboard.notificationsOutbox?.length || 0
+                    })`
+                  : `Alerts Outbox (${dashboard.notificationsOutbox?.length || 0})`,
+              icon: Bell,
             },
             {
               id: 'audit',
@@ -1615,6 +1692,169 @@ export const AdminDashboardView: React.FC<{
                 </div>
               ))}
             </div>
+          </div>
+        )}
+
+        {/* TAB: NOTIFICATION OUTBOX & INVENTORY LEDGER */}
+        {activeTab === 'notifications' && (
+          <div className="space-y-6">
+            {dashboard.lowStockBooks && dashboard.lowStockBooks.length > 0 && (
+              <div className="bg-[#FFF8E6] rounded-3xl border border-[#FFD966] p-5 space-y-3">
+                <h2 className="font-serif text-[18px] font-bold text-[#252832]">
+                  {lang === 'mr'
+                    ? `कमी साठा इशारा (${dashboard.lowStockBooks.length} पुस्तके)`
+                    : `Low-Stock Inventory Alerts (${dashboard.lowStockBooks.length})`}
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {dashboard.lowStockBooks.map((item) => (
+                    <div
+                      key={item.bookId}
+                      className="bg-white rounded-2xl border border-[#E6DFCE] p-3.5 text-[13px] flex items-center justify-between gap-2"
+                    >
+                      <span className="font-semibold text-[#252832] truncate">
+                        {item.title}
+                      </span>
+                      <span className="font-mono font-bold text-[#B42318] shrink-0">
+                        {item.available} / {item.stock}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="bg-white rounded-3xl border border-[#E6DFCE] p-4 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="type-section-heading text-[#252832]">
+                    {lang === 'mr'
+                      ? 'स्वयंचलित ईमेल व व्हॉट्सअ‍ॅप सूचना आउटबॉक्स'
+                      : 'Automated Email & WhatsApp Notification Outbox'}
+                  </h2>
+                  <p className="text-[13px] text-[#5A5F72]">
+                    {lang === 'mr'
+                      ? 'ऑर्डर, UPI पेमेंट, पाठवणी आणि हस्तलिखित सूचनांची स्थिती व पुन्हा पाठवण्याची सोय.'
+                      : 'Tracks bilingual alerts for orders, UPI payments, dispatch, manuscripts, and author approvals.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchDashboard()}
+                  className="px-3.5 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[13px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{lang === 'mr' ? 'ताजे करा' : 'Refresh'}</span>
+                </button>
+              </div>
+
+              {!dashboard.notificationsOutbox ||
+              dashboard.notificationsOutbox.length === 0 ? (
+                <p className="text-[14px] text-[#5A5F72] py-6 text-center">
+                  {lang === 'mr'
+                    ? 'अद्याप कोणत्याही सूचना नोंदवलेल्या नाहीत. नवीन ऑर्डर किंवा हस्तलिखित येताच येथे दिसेल.'
+                    : 'No outbound alerts logged yet. New orders, UPI verifications, or manuscripts will appear here.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-[#E6DFCE] text-[13px]">
+                  {dashboard.notificationsOutbox.map((n) => (
+                    <div
+                      key={n.id}
+                      className="py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded bg-[#243B8A]/10 text-[#243B8A] font-mono text-[11px] font-bold uppercase">
+                            {n.channel}
+                          </span>
+                          <span className="font-mono font-semibold text-[#252832]">
+                            {n.eventType}
+                          </span>
+                          <span className="text-[#5A5F72]">→ {n.recipientMasked}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-bold uppercase ${
+                              n.status === 'sent'
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : n.status === 'failed'
+                                ? 'bg-red-100 text-[#B42318]'
+                                : 'bg-[#FFD966]/45 text-[#252832]'
+                            }`}
+                          >
+                            {n.status}
+                          </span>
+                        </div>
+                        <p className="text-[#252832]">{n.payloadSummary}</p>
+                        {n.failureReason && (
+                          <p className="text-[12px] text-[#5A5F72]">{n.failureReason}</p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {n.status !== 'sent' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRetryNotification(n.id)}
+                            className="px-3 py-1.5 rounded-lg bg-[#243B8A] text-[#FFFDF7] text-[12px] font-semibold cursor-pointer"
+                          >
+                            {lang === 'mr' ? 'पुन्हा पाठवा' : 'Retry'}
+                          </button>
+                        )}
+                        {n.whatsappFallbackUrl && (
+                          <a
+                            href={n.whatsappFallbackUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-[12px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <span>WhatsApp</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {dashboard.inventoryTransactions &&
+              dashboard.inventoryTransactions.length > 0 && (
+                <div className="bg-white rounded-3xl border border-[#E6DFCE] p-4 sm:p-6 space-y-4">
+                  <h2 className="type-section-heading text-[#252832]">
+                    {lang === 'mr'
+                      ? 'अपरिवर्तनीय पुस्तक साठा व्यवहार नोंदवही (Inventory Ledger)'
+                      : 'Auditable Atomic Inventory Transactions Ledger'}
+                  </h2>
+                  <div className="divide-y divide-[#E6DFCE] text-[13px]">
+                    {dashboard.inventoryTransactions.slice(0, 30).map((tx) => (
+                      <div
+                        key={tx.id}
+                        className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div>
+                          <span className="font-mono text-[11px] uppercase px-2 py-0.5 rounded bg-[#FAF6EC] border border-[#E6DFCE] font-bold text-[#243B8A] mr-2">
+                            {tx.type}
+                          </span>
+                          <strong className="text-[#252832]">{tx.bookTitle}</strong>{' '}
+                          <span className="text-[#5A5F72]">— {tx.reason}</span>
+                        </div>
+                        <div className="font-mono text-[12px] flex items-center gap-3">
+                          <span
+                            className={
+                              tx.delta < 0
+                                ? 'text-[#B42318] font-bold'
+                                : 'text-emerald-700 font-bold'
+                            }
+                          >
+                            {tx.delta > 0 ? `+${tx.delta}` : tx.delta}
+                          </span>
+                          <span className="text-[#5A5F72]">
+                            Stock: {tx.resultingStock}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
         )}
 

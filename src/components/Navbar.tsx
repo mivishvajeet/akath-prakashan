@@ -31,6 +31,7 @@ interface NavbarProps {
   onNavigate: (path: string) => void;
   onPrefetchRoute?: (path: string) => void;
   onOpenSearch: () => void;
+  onOpenMiniCart?: () => void;
   user?: PublicUserProfile | null;
   onLogout?: () => Promise<void>;
   onQuickPersonaSwitch?: (
@@ -46,6 +47,7 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
   onNavigate,
   onPrefetchRoute,
   onOpenSearch,
+  onOpenMiniCart,
   user,
   onLogout,
   immersiveHidden = false,
@@ -800,7 +802,15 @@ export const Navbar: React.FC<NavbarProps> = React.memo(({
               {/* Single Primary Action — Cart Button */}
               <button
                 type="button"
-                onClick={() => handleNav('/cart')}
+                onClick={() => {
+                  if (onOpenMiniCart && currentPath !== '/cart' && currentPath !== '/checkout') {
+                    setMobileMenuOpen(false);
+                    setOpenDesktopDropdown(null);
+                    onOpenMiniCart();
+                  } else {
+                    handleNav('/cart');
+                  }
+                }}
                 onMouseEnter={() => onPrefetchRoute?.('/cart')}
                 onFocus={() => onPrefetchRoute?.('/cart')}
                 aria-label={`${t.nav.cart} (${cartCount})`}

@@ -224,10 +224,21 @@ export const AuthPageView: React.FC<{
   guestCart,
 }) => {
   const { lang } = useLanguage();
-  const [mode, setMode] = useState(initialMode);
+  const [mode, setMode] = useState<
+    'login' | 'register' | 'forgot-password' | 'reset-password' | 'verify-email' | 'phone-otp'
+  >(initialMode);
   const [entryContext, setEntryContext] = useState<
     'reader' | 'author' | 'admin'
   >('reader');
+
+  // Indian +91 Phone OTP state
+  const [otpPhoneInput, setOtpPhoneInput] = useState('');
+  const [otpCodeInput, setOtpCodeInput] = useState('');
+  const [otpNameInput, setOtpNameInput] = useState('');
+  const [otpStep, setOtpStep] = useState<'phone' | 'verify'>('phone');
+  const [otpCooldownSec, setOtpCooldownSec] = useState(0);
+  const [otpMaskedLabel, setOtpMaskedLabel] = useState('');
+  const [otpDevPreview, setOtpDevPreview] = useState<string | null>(null);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -252,6 +263,14 @@ export const AuthPageView: React.FC<{
     setError(null);
     setFieldErrors({});
   }, [initialMode]);
+
+  useEffect(() => {
+    if (otpCooldownSec <= 0) return;
+    const t = window.setInterval(() => {
+      setOtpCooldownSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [otpCooldownSec]);
 
   const pwdStrength = validatePasswordStrength(
     mode === 'reset-password' ? newResetPassword : password,
@@ -590,6 +609,98 @@ export const AuthPageView: React.FC<{
     }
   };
 
+  const handleRequestPhoneOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+    const clean10 = otpPhoneInput.replace(/\D/g, '').slice(-10);
+    if (!/^[6-9][0-9]{9}$/.test(clean10)) {
+      setError(
+        lang === 'mr'
+          ? 'कृपया ६ ते ९ ने सुरू होणारा वैध १० अंकी भारतीय मोबाईल क्रमांक टाका.'
+          : 'Please enter a valid 10-digit Indian mobile number starting with 6–9.'
+      );
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/otp/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: clean10, lang }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'Unable to send OTP.');
+        if (data.retryAfterSeconds) {
+          setOtpCooldownSec(Number(data.retryAfterSeconds));
+        }
+        return;
+      }
+      setOtpStep('verify');
+      setOtpMaskedLabel(data.phoneMasked || `+91 ${clean10}`);
+      setOtpCooldownSec(Number(data.resendCooldownSeconds) || 45);
+      setOtpDevPreview(data.devOtpPreview || null);
+      setSuccessMsg(
+        lang === 'mr'
+          ? `${data.phoneMasked} वर ६ अंकी OTP पाठवला गेला आहे (५ मिनिटांसाठी वैध).`
+          : `6-digit OTP sent to ${data.phoneMasked} (valid for 5 minutes).`
+      );
+    } catch {
+      setError('Network error while requesting OTP.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const clean10 = otpPhoneInput.replace(/\D/g, '').slice(-10);
+    if (!/^[0-9]{6}$/.test(otpCodeInput.trim())) {
+      setError(
+        lang === 'mr'
+          ? 'कृपया अचूक ६ अंकी OTP कोड टाका.'
+          : 'Please enter the exact 6-digit OTP code.'
+      );
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/auth/otp/verify', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          phone: clean10,
+          otp: otpCodeInput.trim(),
+          name: otpNameInput.trim() || undefined,
+          guestCart,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setError(data.error || 'OTP verification failed.');
+        return;
+      }
+      setAuthSessionTokens(data.sessionToken || null, data.csrfToken || null);
+      onAuthSuccess({
+        user: data.user,
+        sessionToken: data.sessionToken || null,
+        csrfToken: data.csrfToken || null,
+        mergedCart: data.mergedCart,
+        redirectTo: sanitizeRedirectPath(
+          redirectPath || data.redirectTo,
+          '/account'
+        ),
+      });
+    } catch {
+      setError('Network error while verifying OTP.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="relative akath-halftone-paper text-[#181A20] min-h-screen py-8 sm:py-12 px-4 sm:px-6 overflow-hidden">
       <HalftoneBackdropPlate
@@ -820,6 +931,25 @@ export const AuthPageView: React.FC<{
               </button>
             )}
 
+            {entryContext !== 'admin' && (
+              <button
+                type="button"
+                data-testid="auth-tab-phone-otp"
+                onClick={() => {
+                  setMode('phone-otp');
+                  setError(null);
+                  setSuccessMsg(null);
+                }}
+                className={`px-3.5 py-2 rounded-xl text-[13.5px] font-semibold transition-colors ${
+                  mode === 'phone-otp'
+                    ? 'bg-[#243B8A] text-[#FFFDF7]'
+                    : 'bg-[#FFFDF7] text-[#252832] border border-[#E6DFCE] hover:bg-[#FFD966]/20'
+                }`}
+              >
+                {lang === 'mr' ? '+91 मोबाईल OTP' : '+91 Phone OTP'}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setMode('forgot-password')}
@@ -912,6 +1042,154 @@ export const AuthPageView: React.FC<{
                 </span>
                 <div className="h-px flex-1 bg-[#E6DFCE]" />
               </div>
+            </div>
+          )}
+
+          {/* INDIAN +91 PHONE OTP FORM */}
+          {mode === 'phone-otp' && (
+            <div data-testid="phone-otp-panel" className="space-y-5">
+              {otpStep === 'phone' ? (
+                <form onSubmit={handleRequestPhoneOtp} noValidate className="space-y-4">
+                  <div>
+                    <label htmlFor="otp-phone" className="block ui-label mb-1.5">
+                      {lang === 'mr'
+                        ? 'भारतीय मोबाईल क्रमांक (+91)'
+                        : 'Indian Mobile Number (+91)'}{' '}
+                      *
+                    </label>
+                    <div className="flex items-stretch">
+                      <span className="px-3.5 py-2.5 rounded-l-xl bg-[#FAF6EC] border border-r-0 border-[#E6DFCE] text-[14px] font-mono font-bold text-[#243B8A] flex items-center">
+                        +91
+                      </span>
+                      <input
+                        id="otp-phone"
+                        data-testid="otp-phone-input"
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={otpPhoneInput}
+                        onChange={(e) =>
+                          setOtpPhoneInput(e.target.value.replace(/\D/g, '').slice(0, 10))
+                        }
+                        placeholder="9876543210"
+                        className="flex-1 px-3.5 py-2.5 rounded-r-xl bg-white border border-[#E6DFCE] text-[15px] font-mono tracking-wider focus:outline-none focus:border-[#243B8A]"
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[12px] text-[#5A5F72]">
+                      {lang === 'mr'
+                        ? 'तुमच्या ऑर्डर्स आणि पिशवी आपोआप खात्याशी जोडल्या जातील.'
+                        : 'Your guest orders and shopping cart will automatically link to your reader account.'}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="otp-name" className="block ui-label mb-1.5">
+                      {lang === 'mr'
+                        ? 'तुमचे नाव (नवीन खात्यासाठी ऐच्छिक)'
+                        : 'Your Name (Optional for new readers)'}
+                    </label>
+                    <input
+                      id="otp-name"
+                      type="text"
+                      value={otpNameInput}
+                      onChange={(e) => setOtpNameInput(e.target.value)}
+                      placeholder={lang === 'mr' ? 'उदा. प्रा. सुनिल देशमुख' : 'e.g. Sunil Deshmukh'}
+                      className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#E6DFCE] text-[15px] focus:outline-none focus:border-[#243B8A]"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    data-testid="otp-request-btn"
+                    disabled={submitting || otpCooldownSec > 0}
+                    className="w-full py-3 px-4 rounded-xl bg-[#EF6855] hover:bg-[#DE5542] text-[#FFFDF7] text-[15px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {otpCooldownSec > 0
+                      ? lang === 'mr'
+                        ? `${otpCooldownSec} सेकंदांनी पुन्हा पाठवा`
+                        : `Wait ${otpCooldownSec}s to resend`
+                      : lang === 'mr'
+                      ? '६ अंकी OTP पाठवा (Send OTP)'
+                      : 'Send 6-Digit OTP'}
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={handleVerifyPhoneOtp} noValidate className="space-y-4">
+                  <div className="p-3.5 rounded-xl bg-[#FAF6EC] border border-[#E6DFCE] flex items-center justify-between gap-2 text-[13px]">
+                    <span>
+                      {lang === 'mr' ? 'क्रमांक:' : 'Mobile:'}{' '}
+                      <strong className="font-mono text-[#243B8A]">{otpMaskedLabel}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpStep('phone');
+                        setOtpCodeInput('');
+                        setError(null);
+                      }}
+                      className="text-[12px] font-semibold text-[#243B8A] underline cursor-pointer"
+                    >
+                      {lang === 'mr' ? 'क्रमांक बदला' : 'Change'}
+                    </button>
+                  </div>
+
+                  {otpDevPreview && (
+                    <div
+                      data-testid="otp-dev-preview"
+                      className="p-3 rounded-xl bg-[#FFD966]/30 border border-[#FFD966] text-[12.5px] text-[#252832]"
+                    >
+                      <strong>
+                        {lang === 'mr' ? 'चाचणी OTP कोड (Sandbox Preview):' : 'Sandbox Preview OTP:'}
+                      </strong>{' '}
+                      <code className="font-mono font-bold text-[14px] px-2 py-0.5 bg-white rounded border border-[#E6DFCE]">
+                        {otpDevPreview}
+                      </code>
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor="otp-code" className="block ui-label mb-1.5">
+                      {lang === 'mr' ? '६ अंकी OTP कोड प्रविष्ट करा' : 'Enter 6-Digit OTP'} *
+                    </label>
+                    <input
+                      id="otp-code"
+                      data-testid="otp-code-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      value={otpCodeInput}
+                      onChange={(e) =>
+                        setOtpCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))
+                      }
+                      placeholder="123456"
+                      className="w-full px-4 py-3 rounded-xl bg-white border border-[#E6DFCE] text-[20px] font-mono tracking-[0.35em] text-center focus:outline-none focus:border-[#243B8A]"
+                    />
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-3">
+                    <button
+                      type="submit"
+                      data-testid="otp-verify-btn"
+                      disabled={submitting}
+                      className="flex-1 py-3 px-4 rounded-xl bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-[15px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                    >
+                      {lang === 'mr' ? 'OTP सत्यापित करा आणि लॉगिन करा' : 'Verify OTP & Sign In'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting || otpCooldownSec > 0}
+                      onClick={() => handleRequestPhoneOtp()}
+                      className="px-4 py-3 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[#252832] text-[13.5px] font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      {otpCooldownSec > 0
+                        ? `${otpCooldownSec}s`
+                        : lang === 'mr'
+                        ? 'पुन्हा पाठवा'
+                        : 'Resend OTP'}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 

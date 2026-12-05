@@ -104,6 +104,36 @@ import {
   verifyFirebaseGoogleIdentity,
   mergeCloudBundleIntoServer,
 } from './src/server/cloudPersistence';
+import {
+  phoneOtpRequestSchema,
+  phoneOtpVerifySchema,
+  firebasePhoneSessionSchema,
+  cashfreePaymentCreateSchema,
+  cashfreeReconcileSchema,
+  inventoryAdjustZodSchema,
+} from './src/server/schemas';
+import {
+  cashfreePaymentsStore,
+  createCashfreeUpiSession,
+  verifyCashfreeWebhookSignature,
+  verifyCashfreeOrderStatusRemote,
+  getLatestPaymentForOrder,
+  getCashfreeConfig,
+} from './src/server/cashfreeService';
+import {
+  inventoryTransactionsLedger,
+  reserveStockForOrder,
+  commitReservedStockForOrder,
+  releaseStockReservationForOrder,
+  releaseExpiredReservationsSync,
+  recordManualInventoryAdjustment,
+  getLowStockBooks,
+} from './src/server/inventoryService';
+import {
+  notificationsOutboxStore,
+  dispatchBilingualNotifications,
+  retryNotificationById,
+} from './src/server/notificationService';
 
 const app = express();
 app.disable('x-powered-by');
@@ -236,6 +266,7 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     req.path.startsWith('/api/author') ||
     req.path.startsWith('/api/admin') ||
     req.path.startsWith('/api/orders') ||
+    req.path.startsWith('/api/payments') ||
     req.path.startsWith('/api/webhooks')
   ) {
     res.setHeader(
@@ -1896,14 +1927,426 @@ app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) =>
     details: `Authenticated via Firebase Google Sign-In as '${user.role}'.`,
   });
 
+  // Automatically link prior guest orders matching verified email
+  let linkedGuestOrders = 0;
+  for (const ord of ordersStore) {
+    if (!ord.userId && ord.customer.email.toLowerCase() === normalizedEmail) {
+      ord.userId = user.id;
+      linkedGuestOrders += 1;
+    }
+  }
+
   res.json({
     user: toPublicUserProfile(user),
     sessionToken,
     csrfToken,
     mergedCart: user.savedCart,
+    linkedGuestOrders,
     redirectTo,
     permissions: ROLE_PERMISSIONS[user.role],
     authProvider: 'google-firebase',
+  });
+});
+
+// ============================================================================
+// INDIAN +91 PHONE OTP & FIREBASE PHONE AUTHENTICATION (RATE-LIMITED & HASHED)
+// ============================================================================
+
+interface PhoneOtpChallengeRecord {
+  phone: string;
+  otpHash: string;
+  salt: string;
+  expiresAt: number;
+  lastSentAt: number;
+  attempts: number;
+  hourlyCount: number;
+  hourlyResetAt: number;
+}
+
+const phoneOtpStore = new Map<string, PhoneOtpChallengeRecord>();
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 45 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_MAX_HOURLY = 5;
+
+function hashOtpCode(otp: string, salt: string): string {
+  return crypto.scryptSync(otp, salt, 32).toString('hex');
+}
+
+function linkGuestOrdersForUser(user: InternalUserRecord): number {
+  let linked = 0;
+  const userPhone10 = (user.phone || '').replace(/\D/g, '').slice(-10);
+  const userEmail = (user.email || '').toLowerCase();
+  for (const ord of ordersStore) {
+    if (ord.userId) continue;
+    const ordPhone10 = (ord.customer.phone || '').replace(/\D/g, '').slice(-10);
+    const ordEmail = (ord.customer.email || '').toLowerCase();
+    if (
+      (userPhone10.length === 10 && ordPhone10 === userPhone10) ||
+      (userEmail && !userEmail.endsWith('@users.akathpublication.in') && ordEmail === userEmail)
+    ) {
+      ord.userId = user.id;
+      linked += 1;
+    }
+  }
+  return linked;
+}
+
+app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Response) => {
+  const ip = req.ip || '127.0.0.1';
+  if (!checkRateLimit(ip, 'auth_otp_request', 12, 60_000)) {
+    res.status(429).json({
+      error: 'Too many OTP requests from this network. Please wait a minute.',
+      code: 'OTP_RATE_LIMITED',
+    });
+    return;
+  }
+
+  const parsed = phoneOtpRequestSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Invalid 10-digit Indian mobile number.',
+      code: 'INVALID_PHONE',
+    });
+    return;
+  }
+
+  const { phone, lang } = parsed.data;
+  const now = Date.now();
+  const existing = phoneOtpStore.get(phone);
+
+  if (existing) {
+    const cooldownRemainingMs = existing.lastSentAt + OTP_RESEND_COOLDOWN_MS - now;
+    if (cooldownRemainingMs > 0) {
+      res.status(429).json({
+        error:
+          lang === 'mr'
+            ? `कृपया ${Math.ceil(cooldownRemainingMs / 1000)} सेकंदांनी पुन्हा OTP मागवा.`
+            : `Please wait ${Math.ceil(cooldownRemainingMs / 1000)} seconds before requesting another OTP.`,
+        retryAfterSeconds: Math.ceil(cooldownRemainingMs / 1000),
+        code: 'OTP_COOLDOWN',
+      });
+      return;
+    }
+    if (now < existing.hourlyResetAt && existing.hourlyCount >= OTP_MAX_HOURLY) {
+      res.status(429).json({
+        error:
+          lang === 'mr'
+            ? 'या मोबाईल क्रमांकासाठी तासाची OTP मर्यादा पूर्ण झाली आहे.'
+            : 'Hourly OTP request limit reached for this mobile number.',
+        code: 'OTP_HOURLY_LIMIT',
+      });
+      return;
+    }
+  }
+
+  const otpCode = String(crypto.randomInt(100000, 1000000));
+  const salt = crypto.randomBytes(16).toString('hex');
+  const otpHash = hashOtpCode(otpCode, salt);
+  const hourlyCount =
+    existing && now < existing.hourlyResetAt ? existing.hourlyCount + 1 : 1;
+  const hourlyResetAt =
+    existing && now < existing.hourlyResetAt
+      ? existing.hourlyResetAt
+      : now + 60 * 60 * 1000;
+
+  phoneOtpStore.set(phone, {
+    phone,
+    otpHash,
+    salt,
+    expiresAt: now + OTP_TTL_MS,
+    lastSentAt: now,
+    attempts: 0,
+    hourlyCount,
+    hourlyResetAt,
+  });
+
+  // Dispatch OTP via WhatsApp Cloud API if configured (non-blocking)
+  if (process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN) {
+    const normalizedPhone = `91${phone}`;
+    fetch(
+      `https://graph.facebook.com/${encodeURIComponent(
+        process.env.WHATSAPP_API_VERSION || 'v21.0'
+      )}/${encodeURIComponent(process.env.WHATSAPP_PHONE_NUMBER_ID)}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.WHATSAPP_ACCESS_TOKEN}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: normalizedPhone,
+          type: 'text',
+          text: {
+            preview_url: false,
+            body: `अकथ प्रकाशन लॉगिन OTP: ${otpCode} (५ मिनिटांसाठी वैध). हा कोड कोणाशीही शेअर करू नका. / Your Akath Prakashan login OTP is ${otpCode}. Valid for 5 minutes.`,
+          },
+        }),
+      }
+    ).catch(() => {});
+  }
+
+  recordSecurityAudit({
+    actorUserId: null,
+    actorRole: 'guest',
+    ipAddress: ip,
+    action: 'AUTH_PHONE_OTP_REQUESTED',
+    targetType: 'user',
+    outcome: 'success',
+    details: `Issued 6-digit scrypt-hashed OTP for +91-${phone.slice(0, 2)}******${phone.slice(-2)}.`,
+  });
+
+  res.json({
+    ok: true,
+    phoneMasked: `+91 ${phone.slice(0, 2)}******${phone.slice(-2)}`,
+    expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+    resendCooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+    deliveryChannel:
+      process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN
+        ? 'whatsapp_cloud_api'
+        : 'sandbox_preview',
+    ...(process.env.NODE_ENV !== 'production' ? { devOtpPreview: otpCode } : {}),
+  });
+});
+
+app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
+  const ip = req.ip || '127.0.0.1';
+  if (!checkRateLimit(ip, 'auth_otp_verify', 20, 60_000)) {
+    res.status(429).json({
+      error: 'Too many OTP verification attempts. Please wait a minute.',
+      code: 'OTP_VERIFY_RATE_LIMITED',
+    });
+    return;
+  }
+
+  const parsed = phoneOtpVerifySchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Invalid phone number or 6-digit OTP.',
+      code: 'INVALID_OTP_PAYLOAD',
+    });
+    return;
+  }
+
+  const { phone, otp, name, email, guestCart = [] } = parsed.data;
+  const challenge = phoneOtpStore.get(phone);
+  if (!challenge) {
+    res.status(400).json({
+      error: 'No active OTP found for this mobile number. Please request a new OTP.',
+      code: 'OTP_NOT_FOUND',
+    });
+    return;
+  }
+
+  if (Date.now() > challenge.expiresAt) {
+    phoneOtpStore.delete(phone);
+    res.status(400).json({
+      error: 'OTP has expired. Please request a fresh code.',
+      code: 'OTP_EXPIRED',
+    });
+    return;
+  }
+
+  if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
+    phoneOtpStore.delete(phone);
+    res.status(429).json({
+      error: 'Maximum OTP verification attempts exceeded. Please request a new OTP.',
+      code: 'OTP_MAX_ATTEMPTS',
+    });
+    return;
+  }
+
+  challenge.attempts += 1;
+  const computed = Buffer.from(hashOtpCode(otp, challenge.salt), 'hex');
+  const expected = Buffer.from(challenge.otpHash, 'hex');
+  const isValid =
+    computed.length === expected.length && crypto.timingSafeEqual(computed, expected);
+
+  if (!isValid) {
+    recordSecurityAudit({
+      actorUserId: null,
+      actorRole: 'guest',
+      ipAddress: ip,
+      action: 'AUTH_PHONE_OTP_INVALID',
+      targetType: 'user',
+      outcome: 'failure',
+      details: `Invalid OTP attempt (${challenge.attempts}/${OTP_MAX_ATTEMPTS}) for +91-${phone.slice(0, 2)}******${phone.slice(-2)}.`,
+    });
+    res.status(401).json({
+      error: 'Incorrect OTP code. Please check and try again.',
+      remainingAttempts: Math.max(0, OTP_MAX_ATTEMPTS - challenge.attempts),
+      code: 'OTP_MISMATCH',
+    });
+    return;
+  }
+
+  phoneOtpStore.delete(phone);
+  const nowIso = new Date().toISOString();
+  let user = usersStore.find(
+    (u) => (u.phone || '').replace(/\D/g, '').slice(-10) === phone
+  );
+
+  if (!user) {
+    const mergedCart = mergeCartItems([], guestCart, (bookId) => {
+      const b = booksStore.find((bk) => bk.id === bookId && isBookPubliclyVisible(bk));
+      return b ? b.stock : 0;
+    });
+    user = {
+      id: `usr-ph-${phone}-${generateOpaqueToken(3)}`,
+      name: sanitizeText(name || `वाचक (${phone.slice(-4)})`, 120),
+      email: (email || `phone.${phone}@users.akathpublication.in`).toLowerCase(),
+      phone,
+      role: 'reader',
+      accountStatus: 'active',
+      emailVerified: Boolean(email),
+      wishlistBookIds: [],
+      personalReadingList: [],
+      notificationPreferences: {
+        newReleases: true,
+        orderUpdates: true,
+        vachankattaDigest: true,
+        publishingAlerts: false,
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      passwordHash: hashPassword(generateOpaqueToken(24)),
+      savedCart: mergedCart,
+    };
+    usersStore.unshift(user);
+  } else {
+    if (user.accountStatus !== 'active') {
+      res.status(403).json({
+        error: 'Your account is currently suspended or deactivated.',
+        code: 'ACCOUNT_INACTIVE',
+      });
+      return;
+    }
+    user.phone = phone;
+    if (name && !user.name) user.name = sanitizeText(name, 120);
+    user.updatedAt = nowIso;
+    if (guestCart.length > 0) {
+      user.savedCart = mergeCartItems(user.savedCart, guestCart, (bookId) => {
+        const b = booksStore.find((bk) => bk.id === bookId && isBookPubliclyVisible(bk));
+        return b ? b.stock : 0;
+      });
+    }
+  }
+
+  const linkedGuestOrders = linkGuestOrdersForUser(user);
+  const { rawToken: sessionToken, csrfToken } = createSessionForUser(user, req, res);
+  persistDatabaseState();
+
+  recordSecurityAudit({
+    actorUserId: user.id,
+    actorEmail: user.email,
+    actorRole: user.role,
+    ipAddress: ip,
+    action: 'AUTH_PHONE_OTP_SUCCESS',
+    targetType: 'user',
+    targetId: user.id,
+    outcome: 'success',
+    details: `Authenticated via Indian +91 Phone OTP (linked ${linkedGuestOrders} guest order(s)).`,
+  });
+
+  res.json({
+    user: toPublicUserProfile(user),
+    sessionToken,
+    csrfToken,
+    mergedCart: user.savedCart,
+    linkedGuestOrders,
+    redirectTo: getDefaultDashboardForRole(user.role),
+    permissions: ROLE_PERMISSIONS[user.role],
+    authProvider: 'phone-otp',
+  });
+});
+
+app.post('/api/auth/phone-firebase', async (req: AuthenticatedRequest, res: Response) => {
+  const ip = req.ip || '127.0.0.1';
+  if (!checkRateLimit(ip, 'auth_phone_firebase', 20, 60_000)) {
+    res.status(429).json({ error: 'Too many authentication attempts.' });
+    return;
+  }
+
+  const parsed = firebasePhoneSessionSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Invalid Firebase phone authentication payload.',
+    });
+    return;
+  }
+
+  const { idToken, phone, name, guestCart = [] } = parsed.data;
+  // Verify Firebase ID token via Firebase Auth REST lookup using configured project API key
+  const verifiedIdentity = await verifyFirebaseGoogleIdentity({
+    idToken,
+    email: `phone.${phone}@users.akathpublication.in`,
+    name: name || `वाचक (${phone.slice(-4)})`,
+    emailVerified: true,
+  });
+
+  if (!verifiedIdentity) {
+    res.status(401).json({ error: 'Firebase phone ID token verification failed.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  let user = usersStore.find(
+    (u) => (u.phone || '').replace(/\D/g, '').slice(-10) === phone
+  );
+
+  if (!user) {
+    const mergedCart = mergeCartItems([], guestCart, (bookId) => {
+      const b = booksStore.find((bk) => bk.id === bookId && isBookPubliclyVisible(bk));
+      return b ? b.stock : 0;
+    });
+    const cleanUid = verifiedIdentity.uid.replace(/[^a-zA-Z0-9_\-]/g, '-').slice(0, 96);
+    user = {
+      id: cleanUid ? `usr-fbph-${cleanUid}` : `usr-ph-${phone}`,
+      name: sanitizeText(name || `वाचक (${phone.slice(-4)})`, 120),
+      email: `phone.${phone}@users.akathpublication.in`,
+      phone,
+      role: 'reader',
+      accountStatus: 'active',
+      emailVerified: false,
+      wishlistBookIds: [],
+      personalReadingList: [],
+      notificationPreferences: {
+        newReleases: true,
+        orderUpdates: true,
+        vachankattaDigest: true,
+        publishingAlerts: false,
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      passwordHash: hashPassword(generateOpaqueToken(24)),
+      savedCart: mergedCart,
+    };
+    usersStore.unshift(user);
+  } else {
+    user.phone = phone;
+    user.updatedAt = nowIso;
+    if (guestCart.length > 0) {
+      user.savedCart = mergeCartItems(user.savedCart, guestCart, (bookId) => {
+        const b = booksStore.find((bk) => bk.id === bookId && isBookPubliclyVisible(bk));
+        return b ? b.stock : 0;
+      });
+    }
+  }
+
+  const linkedGuestOrders = linkGuestOrdersForUser(user);
+  const { rawToken: sessionToken, csrfToken } = createSessionForUser(user, req, res);
+  persistDatabaseState();
+
+  res.json({
+    user: toPublicUserProfile(user),
+    sessionToken,
+    csrfToken,
+    mergedCart: user.savedCart,
+    linkedGuestOrders,
+    redirectTo: getDefaultDashboardForRole(user.role),
+    permissions: ROLE_PERMISSIONS[user.role],
+    authProvider: 'firebase-phone',
   });
 });
 
@@ -3519,6 +3962,19 @@ app.post('/api/orders', (req: AuthenticatedRequest, res: Response) => {
     grandTotal: newOrder.grandTotal,
   });
 
+  // Fire bilingual order-created alert (Email + WhatsApp) non-blocking
+  void dispatchBilingualNotifications({
+    eventType: 'order_created',
+    userId: newOrder.userId,
+    email: newOrder.customer.email,
+    phone: newOrder.customer.phone,
+    templateData: {
+      name: newOrder.customer.fullName,
+      orderNumber: newOrder.orderNumber,
+      grandTotal: newOrder.grandTotal,
+    },
+  });
+
   res.status(201).json({ order: newOrder });
 });
 
@@ -3850,6 +4306,550 @@ app.post('/api/webhooks/payment', (req: AuthenticatedRequest, res: Response) => 
     paymentStatus: order.paymentStatus,
     orderStatus: order.orderStatus,
     alreadyVerified: Boolean(result.body.alreadyVerified),
+  });
+});
+
+// ============================================================================
+// CASHFREE PAYMENTS — UPI ONLY (MOBILE INTENT + DESKTOP DYNAMIC QR + WEBHOOK)
+// ============================================================================
+
+function verifyOrderCallerOwnership(
+  req: AuthenticatedRequest,
+  order: OrderRecord,
+  guestTokenFromBody?: string
+): boolean {
+  if (req.authUser) {
+    if (req.authUser.role === 'admin') return true;
+    if (order.userId && order.userId === req.authUser.id) return true;
+  }
+  const providedGuestToken = sanitizeText(
+    guestTokenFromBody ||
+      req.headers['x-guest-access-token'] ||
+      req.query.guestAccessToken,
+    256
+  );
+  if (
+    providedGuestToken &&
+    order.guestAccessToken &&
+    verifyOpaqueTokenConstantTime(providedGuestToken, order.guestAccessToken)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+app.post('/api/payments/create', async (req: AuthenticatedRequest, res: Response) => {
+  const ip = req.ip || '127.0.0.1';
+  if (!checkRateLimit(ip, 'cashfree_payment_create', 25, 60_000)) {
+    res.status(429).json({
+      error: 'Too many payment initiation attempts. Please wait a moment.',
+      code: 'RATE_LIMITED',
+    });
+    return;
+  }
+
+  const parsed = cashfreePaymentCreateSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Invalid Cashfree UPI payment request.',
+      code: 'INVALID_PAYMENT_REQUEST',
+    });
+    return;
+  }
+
+  const { orderId, channel, upiId, guestAccessToken } = parsed.data;
+  const order = ordersStore.find(
+    (o) => o.id === orderId || o.orderNumber.toUpperCase() === orderId.toUpperCase()
+  );
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.', code: 'ORDER_NOT_FOUND' });
+    return;
+  }
+
+  if (!verifyOrderCallerOwnership(req, order, guestAccessToken)) {
+    res.status(403).json({
+      error: 'Unauthorized to initiate payment for this order.',
+      code: 'ORDER_OWNERSHIP_REQUIRED',
+    });
+    return;
+  }
+
+  if (order.paymentStatus === 'verified') {
+    res.json({
+      alreadyPaid: true,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      paymentStatus: 'success',
+      fulfillmentStatus: order.orderStatus,
+    });
+    return;
+  }
+
+  if (order.orderStatus === 'cancelled' || order.orderStatus === 'refunded') {
+    res.status(400).json({
+      error: 'Cannot initiate payment for a cancelled or refunded order.',
+      code: 'INVALID_ORDER_STATE',
+    });
+    return;
+  }
+
+  // Reserve stock atomically for 15-minute UPI payment window
+  const reserveRes = reserveStockForOrder(
+    order.id,
+    order.items.map((i) => ({ bookId: i.bookId, quantity: i.approvedQuantity })),
+    booksStore,
+    req.authUser?.id
+  );
+  if (!reserveRes.ok) {
+    res.status(409).json({
+      error: reserveRes.error || 'Insufficient stock available for this order.',
+      code: 'INSUFFICIENT_STOCK',
+    });
+    return;
+  }
+
+  try {
+    const cfSession = await createCashfreeUpiSession({
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      amount: order.grandTotal,
+      customerId: order.userId || `guest_${order.id}`,
+      customerName: order.customer.fullName,
+      customerEmail: order.customer.email,
+      customerPhone: order.customer.phone,
+      channel,
+      upiId,
+    });
+
+    order.paymentMethod = 'upi_verified';
+    order.updatedAt = new Date().toISOString();
+    order.auditTrail.push({
+      timestamp: order.updatedAt,
+      actor: req.authUser ? req.authUser.email : 'guest',
+      action: 'CASHFREE_UPI_SESSION_CREATED',
+      note: `Cashfree UPI (${channel}) session ${cfSession.cfOrderId} initiated (${cfSession.mode}).`,
+    });
+
+    res.status(201).json({
+      paymentId: cfSession.id,
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      cfOrderId: cfSession.cfOrderId,
+      paymentSessionId: cfSession.paymentSessionId,
+      gateway: 'cashfree_upi',
+      mode: cfSession.mode,
+      upiChannel: cfSession.upiChannel,
+      amount: cfSession.amount,
+      currency: cfSession.currency,
+      status: cfSession.status,
+      qrCodePayload: cfSession.qrCodePayload,
+      upiIntentLinks: cfSession.upiIntentLinks,
+      expiresAt: cfSession.expiresAt,
+      cashfreeEnv: getCashfreeConfig().env,
+    });
+  } catch (err) {
+    releaseStockReservationForOrder(
+      order.id,
+      booksStore,
+      'Released reservation after Cashfree session creation failure'
+    );
+    res.status(502).json({
+      error:
+        err instanceof Error
+          ? err.message
+          : 'Unable to reach Cashfree UPI payment gateway.',
+      code: 'CASHFREE_GATEWAY_ERROR',
+    });
+  }
+});
+
+app.get('/api/payments/:orderId/status', (req: AuthenticatedRequest, res: Response) => {
+  releaseExpiredReservationsSync(booksStore);
+  const orderId = sanitizeText(req.params.orderId, 128);
+  const order = ordersStore.find(
+    (o) => o.id === orderId || o.orderNumber.toUpperCase() === orderId.toUpperCase()
+  );
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+
+  if (!verifyOrderCallerOwnership(req, order)) {
+    res.status(403).json({ error: 'Unauthorized to view payment status for this order.' });
+    return;
+  }
+
+  const latest = getLatestPaymentForOrder(order.id);
+  const isExpired =
+    latest &&
+    latest.status === 'pending' &&
+    new Date(latest.expiresAt).getTime() <= Date.now();
+  if (isExpired && latest) {
+    latest.status = 'expired';
+    latest.updatedAt = new Date().toISOString();
+    releaseStockReservationForOrder(order.id, booksStore, 'UPI session expired');
+  }
+
+  const normalizedPaymentStatus =
+    order.paymentStatus === 'verified'
+      ? 'success'
+      : order.paymentStatus === 'failed'
+      ? 'failed'
+      : order.paymentStatus === 'refunded'
+      ? 'refunded'
+      : latest?.status || 'pending';
+
+  res.json({
+    orderId: order.id,
+    orderNumber: order.orderNumber,
+    paymentStatus: normalizedPaymentStatus,
+    fulfillmentStatus: order.orderStatus,
+    amount: order.grandTotal,
+    currency: order.currency,
+    cfOrderId: latest?.cfOrderId,
+    cfPaymentId: latest?.cfPaymentId || order.paymentReference,
+    upiChannel: latest?.upiChannel,
+    mode: latest?.mode || 'sandbox_simulated',
+    expiresAt: latest?.expiresAt,
+    verifiedAt: latest?.verifiedAt,
+    failureReason: latest?.failureReason,
+  });
+});
+
+app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res: Response) => {
+  const ip = req.ip || '127.0.0.1';
+  if (!checkRateLimit(ip, 'cashfree_webhook', 60, 60_000)) {
+    res.status(429).json({ error: 'Webhook rate limit exceeded.' });
+    return;
+  }
+
+  const signature = req.headers['x-webhook-signature'] as string | undefined;
+  const timestamp = req.headers['x-webhook-timestamp'] as string | undefined;
+  const rawBody = req.rawBody ?? JSON.stringify(req.body ?? {});
+
+  const sigCheck = verifyCashfreeWebhookSignature({
+    signature,
+    timestamp,
+    rawBody,
+  });
+
+  if (!sigCheck.ok) {
+    recordSecurityAudit({
+      actorUserId: null,
+      actorRole: 'guest',
+      ipAddress: ip,
+      action: 'CASHFREE_WEBHOOK_REJECTED',
+      targetType: 'order',
+      outcome: 'denied',
+      details: sigCheck.reason || 'Cashfree webhook HMAC verification failed.',
+    });
+    const statusCode = sigCheck.reason?.includes('replay') ? 409 : 401;
+    res.status(statusCode).json({
+      error: sigCheck.reason || 'Invalid Cashfree webhook signature.',
+      code: 'CASHFREE_WEBHOOK_INVALID',
+    });
+    return;
+  }
+
+  const eventType = String(req.body?.type || '').toUpperCase();
+  const cfOrderId = sanitizeText(
+    req.body?.data?.order?.order_id || req.body?.order_id,
+    128
+  );
+  const cfPaymentId = sanitizeText(
+    String(req.body?.data?.payment?.cf_payment_id || req.body?.cf_payment_id || ''),
+    128
+  );
+  const paidAmount = Number(
+    req.body?.data?.payment?.payment_amount ??
+      req.body?.data?.order?.order_amount ??
+      0
+  );
+  const paidCurrency = String(
+    req.body?.data?.payment?.payment_currency ||
+      req.body?.data?.order?.order_currency ||
+      'INR'
+  ).toUpperCase();
+
+  const paymentRec = cashfreePaymentsStore.find((p) => p.cfOrderId === cfOrderId);
+  const order = paymentRec
+    ? ordersStore.find((o) => o.id === paymentRec.orderId)
+    : ordersStore.find(
+        (o) =>
+          o.id === cfOrderId ||
+          o.orderNumber.toUpperCase() === cfOrderId.toUpperCase()
+      );
+
+  if (!order) {
+    res.status(404).json({ error: 'Order not found for Cashfree webhook.' });
+    return;
+  }
+
+  // Validate amount & currency against authoritative server order total
+  if (
+    paidAmount > 0 &&
+    (Math.abs(paidAmount - order.grandTotal) > 0.01 || paidCurrency !== 'INR')
+  ) {
+    recordSecurityAudit({
+      actorUserId: null,
+      actorRole: 'guest',
+      ipAddress: ip,
+      action: 'CASHFREE_WEBHOOK_AMOUNT_MISMATCH',
+      targetType: 'order',
+      targetId: order.id,
+      outcome: 'denied',
+      details: `Expected INR ${order.grandTotal}, received ${paidCurrency} ${paidAmount}.`,
+    });
+    res.status(400).json({ error: 'Payment amount or currency mismatch.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const paymentStatusRaw = String(
+    req.body?.data?.payment?.payment_status || ''
+  ).toUpperCase();
+  const isSuccess =
+    eventType === 'PAYMENT_SUCCESS_WEBHOOK' || paymentStatusRaw === 'SUCCESS';
+  const isFailed =
+    eventType === 'PAYMENT_FAILED_WEBHOOK' ||
+    eventType === 'PAYMENT_USER_DROPPED_WEBHOOK' ||
+    ['FAILED', 'USER_DROPPED', 'VOID'].includes(paymentStatusRaw);
+
+  if (isSuccess) {
+    if (order.paymentStatus !== 'verified') {
+      const commitRes = commitReservedStockForOrder(
+        order.id,
+        order.items.map((i) => ({ bookId: i.bookId, quantity: i.approvedQuantity })),
+        booksStore,
+        'cashfree_webhook'
+      );
+      if (commitRes.committed) {
+        for (const line of order.items) {
+          const book = booksStore.find((b) => b.id === line.bookId);
+          if (book) {
+            if (book.stock === 0) book.availability = 'out_of_stock';
+            else if (book.stock <= 5) book.availability = 'limited_stock';
+            inventoryMovementsStore.unshift({
+              id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              timestamp: nowIso,
+              bookId: book.id,
+              bookTitle: book.title,
+              isbn: book.isbn,
+              type: 'order_reserved',
+              delta: -line.approvedQuantity,
+              previousStock: book.stock + line.approvedQuantity,
+              newStock: book.stock,
+              reason: `Cashfree UPI verified for order ${order.orderNumber}`,
+              actorEmail: 'cashfree_upi_webhook',
+            });
+          }
+        }
+      }
+
+      const finalRef = cfPaymentId || `CF-UPI-${Date.now()}`;
+      order.paymentStatus = 'verified';
+      order.paymentReference = finalRef;
+      order.orderStatus = 'payment_verified';
+      order.updatedAt = nowIso;
+      order.auditTrail.push({
+        timestamp: nowIso,
+        actor: 'cashfree_upi_webhook',
+        action: 'CASHFREE_UPI_PAYMENT_SUCCESS',
+        note: `Cashfree UPI पेमेंट यशस्वीरित्या सत्यापित (CF Payment ID: ${finalRef}).`,
+      });
+
+      if (paymentRec) {
+        paymentRec.status = 'success';
+        paymentRec.cfPaymentId = finalRef;
+        paymentRec.verifiedAt = nowIso;
+        paymentRec.updatedAt = nowIso;
+      }
+
+      void dispatchBilingualNotifications({
+        eventType: 'payment_success',
+        userId: order.userId,
+        email: order.customer.email,
+        phone: order.customer.phone,
+        templateData: {
+          name: order.customer.fullName,
+          orderNumber: order.orderNumber,
+          grandTotal: order.grandTotal,
+        },
+      });
+    }
+
+    res.status(200).json({
+      received: true,
+      orderId: order.id,
+      paymentStatus: 'success',
+      fulfillmentStatus: order.orderStatus,
+    });
+    return;
+  }
+
+  if (isFailed && order.paymentStatus !== 'verified') {
+    releaseStockReservationForOrder(
+      order.id,
+      booksStore,
+      `Cashfree UPI payment ${paymentStatusRaw || 'FAILED'}`
+    );
+    order.paymentStatus = 'failed';
+    order.orderStatus = 'payment_failed';
+    order.updatedAt = nowIso;
+    order.auditTrail.push({
+      timestamp: nowIso,
+      actor: 'cashfree_upi_webhook',
+      action: 'CASHFREE_UPI_PAYMENT_FAILED',
+      note: 'Cashfree UPI व्यवहार अपयशी/रद्द. राखीव साठा मुक्त केला.',
+    });
+    if (paymentRec) {
+      paymentRec.status = 'failed';
+      paymentRec.failureReason = String(
+        req.body?.data?.payment?.payment_message || 'UPI payment failed or dropped'
+      ).slice(0, 200);
+      paymentRec.updatedAt = nowIso;
+    }
+  }
+
+  res.status(200).json({
+    received: true,
+    orderId: order.id,
+    paymentStatus: paymentRec?.status || order.paymentStatus,
+    fulfillmentStatus: order.orderStatus,
+  });
+});
+
+app.post('/api/payments/:orderId/reconcile', async (req: AuthenticatedRequest, res: Response) => {
+  const orderId = sanitizeText(req.params.orderId, 128);
+  const parsed = cashfreeReconcileSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid reconcile payload.' });
+    return;
+  }
+
+  const order = ordersStore.find(
+    (o) => o.id === orderId || o.orderNumber.toUpperCase() === orderId.toUpperCase()
+  );
+  if (!order) {
+    res.status(404).json({ error: 'Order not found.' });
+    return;
+  }
+
+  if (!verifyOrderCallerOwnership(req, order, parsed.data.guestAccessToken)) {
+    res.status(403).json({ error: 'Unauthorized to reconcile payment for this order.' });
+    return;
+  }
+
+  const latest = getLatestPaymentForOrder(order.id);
+  if (!latest) {
+    res.status(404).json({ error: 'No Cashfree UPI payment session found for this order.' });
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  let remoteStatus = await verifyCashfreeOrderStatusRemote(latest.cfOrderId);
+
+  // In non-production sandbox_simulated mode, support explicit simulation for E2E verification
+  if (
+    latest.mode === 'sandbox_simulated' &&
+    process.env.NODE_ENV !== 'production' &&
+    parsed.data.simulateOutcome
+  ) {
+    remoteStatus = {
+      verified: parsed.data.simulateOutcome === 'success',
+      status: parsed.data.simulateOutcome,
+      cfPaymentId:
+        parsed.data.simulateOutcome === 'success'
+          ? `CF_SANDBOX_PAY_${Date.now()}`
+          : undefined,
+      paidAmount: order.grandTotal,
+      currency: 'INR',
+    };
+  }
+
+  if (remoteStatus.verified && order.paymentStatus !== 'verified') {
+    const commitRes = commitReservedStockForOrder(
+      order.id,
+      order.items.map((i) => ({ bookId: i.bookId, quantity: i.approvedQuantity })),
+      booksStore,
+      req.authUser?.id || 'cashfree_reconcile'
+    );
+    if (commitRes.committed) {
+      for (const line of order.items) {
+        const book = booksStore.find((b) => b.id === line.bookId);
+        if (book) {
+          if (book.stock === 0) book.availability = 'out_of_stock';
+          else if (book.stock <= 5) book.availability = 'limited_stock';
+          inventoryMovementsStore.unshift({
+            id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            timestamp: nowIso,
+            bookId: book.id,
+            bookTitle: book.title,
+            isbn: book.isbn,
+            type: 'order_reserved',
+            delta: -line.approvedQuantity,
+            previousStock: book.stock + line.approvedQuantity,
+            newStock: book.stock,
+            reason: `Cashfree UPI reconciled for order ${order.orderNumber}`,
+            actorEmail: req.authUser?.email || 'cashfree_reconcile',
+          });
+        }
+      }
+    }
+
+    const finalRef = remoteStatus.cfPaymentId || `CF-UPI-${Date.now()}`;
+    order.paymentStatus = 'verified';
+    order.paymentReference = finalRef;
+    order.orderStatus = 'payment_verified';
+    order.updatedAt = nowIso;
+    order.auditTrail.push({
+      timestamp: nowIso,
+      actor: req.authUser?.email || 'cashfree_reconcile',
+      action: 'CASHFREE_UPI_RECONCILED_SUCCESS',
+      note: `Cashfree UPI पडताळणी पूर्ण (संदर्भ: ${finalRef}).`,
+    });
+    latest.status = 'success';
+    latest.cfPaymentId = finalRef;
+    latest.verifiedAt = nowIso;
+    latest.updatedAt = nowIso;
+
+    if (req.authUser) {
+      req.authUser.savedCart = [];
+    }
+
+    void dispatchBilingualNotifications({
+      eventType: 'payment_success',
+      userId: order.userId,
+      email: order.customer.email,
+      phone: order.customer.phone,
+      templateData: {
+        name: order.customer.fullName,
+        orderNumber: order.orderNumber,
+        grandTotal: order.grandTotal,
+      },
+    });
+  } else if (
+    (remoteStatus.status === 'failed' || remoteStatus.status === 'expired') &&
+    order.paymentStatus !== 'verified'
+  ) {
+    releaseStockReservationForOrder(
+      order.id,
+      booksStore,
+      `Cashfree UPI reconcile status: ${remoteStatus.status}`
+    );
+    order.paymentStatus = 'failed';
+    order.orderStatus = 'payment_failed';
+    order.updatedAt = nowIso;
+    latest.status = remoteStatus.status;
+    latest.updatedAt = nowIso;
+  }
+
+  res.json({
+    order: redactOrderForResponse(order),
+    paymentStatus: latest.status,
+    fulfillmentStatus: order.orderStatus,
+    cfOrderId: latest.cfOrderId,
+    cfPaymentId: latest.cfPaymentId,
   });
 });
 
@@ -4515,6 +5515,17 @@ app.post('/api/manuscripts', (req, res) => {
   manuscriptsStore.unshift(submission);
   recordAnalytics('manuscript_submitted', submission.referenceCode, { category });
 
+  void dispatchBilingualNotifications({
+    eventType: 'manuscript_received',
+    email: submission.email,
+    phone: submission.phone,
+    templateData: {
+      name: submission.authorName,
+      referenceCode: submission.referenceCode,
+      title: submission.manuscriptTitle,
+    },
+  });
+
   res.status(201).json({ submission });
 });
 
@@ -4753,6 +5764,9 @@ app.get(
       promotions: promotionsStore,
       siteConfig: siteConfigStore.published,
       adminNotifications: adminNotificationsStore,
+      notificationsOutbox: notificationsOutboxStore.slice(0, 100),
+      inventoryTransactions: inventoryTransactionsLedger.slice(0, 120),
+      lowStockBooks: getLowStockBooks(booksStore),
       schemaMigrations: SCHEMA_MIGRATIONS,
       analytics: analyticsStore.slice(0, 60),
       auditSummary: TECHNICAL_AUDIT_SUMMARY,
@@ -4980,6 +5994,17 @@ app.post(
       details: `Application '${application.id}' for '${application.applicantEmail}' ${decision}.`,
     });
 
+    void dispatchBilingualNotifications({
+      eventType: 'author_application_decided',
+      userId: application.userId,
+      email: application.applicantEmail,
+      phone: applicantUser?.phone,
+      templateData: {
+        name: application.applicantName,
+        status: decision,
+      },
+    });
+
     res.json({
       application,
       user: applicantUser ? toPublicUserProfile(applicantUser) : null,
@@ -5088,6 +6113,35 @@ app.patch(
       details: `Order '${order.orderNumber}' updated to '${newStatus}'.`,
     });
 
+    if (newStatus === 'shipped') {
+      void dispatchBilingualNotifications({
+        eventType: 'order_shipped',
+        userId: order.userId,
+        email: order.customer.email,
+        phone: order.customer.phone,
+        templateData: {
+          name: order.customer.fullName,
+          orderNumber: order.orderNumber,
+          courierPartner: order.fulfilment.courierPartner || 'India Post',
+          trackingNumber: order.fulfilment.trackingNumber || 'Updated soon',
+        },
+      });
+    } else if (newStatus === 'delivered') {
+      order.fulfilment.deliveredAt = order.fulfilment.deliveredAt || order.updatedAt;
+      void dispatchBilingualNotifications({
+        eventType: 'order_delivered',
+        userId: order.userId,
+        email: order.customer.email,
+        phone: order.customer.phone,
+        templateData: {
+          name: order.customer.fullName,
+          orderNumber: order.orderNumber,
+        },
+      });
+    } else if (newStatus === 'cancelled' && order.paymentStatus !== 'verified') {
+      releaseStockReservationForOrder(order.id, booksStore, 'Order cancelled by admin');
+    }
+
     res.json({ order });
   }
 );
@@ -5109,8 +6163,19 @@ app.patch(
       Math.floor(Number(req.body?.price) || book.price)
     );
 
-    book.stock = newStock;
+    const prevStock = book.stock;
+    const stockDelta = newStock - prevStock;
     book.price = newPrice;
+    if (stockDelta !== 0) {
+      recordManualInventoryAdjustment(
+        book,
+        stockDelta,
+        `Admin stock update (${prevStock} → ${newStock})`,
+        admin.id
+      );
+    } else {
+      book.stock = newStock;
+    }
     if (newStock === 0) {
       book.availability = 'out_of_stock';
     } else if (newStock <= 5) {
@@ -5176,6 +6241,19 @@ app.patch(
     if (reviewStatus) ms.reviewStatus = reviewStatus;
     if (editorialInternalNote) ms.editorialInternalNote = editorialInternalNote;
 
+    if (reviewStatus) {
+      void dispatchBilingualNotifications({
+        eventType: 'manuscript_status_updated',
+        email: ms.email,
+        phone: ms.phone,
+        templateData: {
+          name: ms.authorName,
+          referenceCode: ms.referenceCode,
+          status: reviewStatus,
+        },
+      });
+    }
+
     res.json({ submission: ms });
   }
 );
@@ -5206,6 +6284,118 @@ app.get(
       auditLogs: securityAuditStore.slice(0, 200),
       schemaMigrations: SCHEMA_MIGRATIONS,
     });
+  }
+);
+
+app.get(
+  '/api/admin/notifications',
+  requirePermission('admin:dashboard'),
+  (_req: AuthenticatedRequest, res: Response) => {
+    const sanitized = notificationsOutboxStore.slice(0, 150).map((n) => ({
+      id: n.id,
+      userId: n.userId,
+      eventType: n.eventType,
+      channel: n.channel,
+      recipientMasked: n.recipientMasked,
+      subject: n.subject,
+      status: n.status,
+      retryCount: n.retryCount,
+      failureReason: n.failureReason,
+      payloadSummary: n.payloadSummary,
+      whatsappFallbackUrl: n.whatsappFallbackUrl,
+      createdAt: n.createdAt,
+      deliveredAt: n.deliveredAt,
+    }));
+    res.json({
+      notifications: sanitized,
+      counts: {
+        total: sanitized.length,
+        sent: sanitized.filter((n) => n.status === 'sent').length,
+        queued: sanitized.filter((n) => n.status === 'queued').length,
+        failed: sanitized.filter((n) => n.status === 'failed').length,
+      },
+    });
+  }
+);
+
+app.post(
+  '/api/admin/notifications/:id/retry',
+  requirePermission('admin:orders:manage'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const updated = await retryNotificationById(sanitizeText(req.params.id, 80));
+    if (!updated) {
+      res.status(404).json({ error: 'Notification record not found.' });
+      return;
+    }
+    res.json({
+      notification: {
+        id: updated.id,
+        eventType: updated.eventType,
+        channel: updated.channel,
+        recipientMasked: updated.recipientMasked,
+        status: updated.status,
+        retryCount: updated.retryCount,
+        failureReason: updated.failureReason,
+        payloadSummary: updated.payloadSummary,
+        whatsappFallbackUrl: updated.whatsappFallbackUrl,
+        createdAt: updated.createdAt,
+        deliveredAt: updated.deliveredAt,
+      },
+    });
+  }
+);
+
+app.get(
+  '/api/admin/inventory/transactions',
+  requirePermission('admin:books:moderate'),
+  (_req: AuthenticatedRequest, res: Response) => {
+    releaseExpiredReservationsSync(booksStore);
+    res.json({
+      transactions: inventoryTransactionsLedger.slice(0, 150),
+      lowStockBooks: getLowStockBooks(booksStore),
+    });
+  }
+);
+
+app.post(
+  '/api/admin/inventory/adjust',
+  requirePermission('admin:books:moderate'),
+  (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.authUser!;
+    const parsed = inventoryAdjustZodSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message || 'Invalid inventory adjustment payload.',
+      });
+      return;
+    }
+    const { bookId, delta, reason } = parsed.data;
+    const book = booksStore.find((b) => b.id === bookId);
+    if (!book) {
+      res.status(404).json({ error: 'Book not found.' });
+      return;
+    }
+    const prevStock = book.stock;
+    const tx = recordManualInventoryAdjustment(book, delta, reason, admin.id);
+    if (book.stock === 0) book.availability = 'out_of_stock';
+    else if (book.stock <= 5) book.availability = 'limited_stock';
+    else book.availability = 'in_stock';
+
+    inventoryMovementsStore.unshift({
+      id: `inv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: tx.createdAt,
+      bookId: book.id,
+      bookTitle: book.title,
+      isbn: book.isbn,
+      type: delta > 0 ? 'stock_in' : 'adjustment',
+      delta,
+      previousStock: prevStock,
+      newStock: book.stock,
+      reason,
+      actorEmail: admin.email,
+    });
+
+    res.status(201).json({ transaction: tx, book });
   }
 );
 

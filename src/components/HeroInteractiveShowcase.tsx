@@ -14,12 +14,6 @@ import { AuthorRecord, BookRecord } from '../types/publishing';
 import { BookCoverArt } from './BookCoverArt';
 import { resolvePublicAssetUrl } from '../utils/githubPagesAdapter';
 
-export {
-  HeroPublicationWatermark,
-  AuthorsLandscapeBackdrop,
-  AboutLandscapeBackdrop,
-} from './AkathLandscapeIllustrations';
-
 
 interface BookMetaLookup {
   titleEn: string;

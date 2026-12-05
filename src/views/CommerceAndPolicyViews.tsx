@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { motion } from 'motion/react';
 import {
   CartQuoteResponse,
@@ -27,6 +27,9 @@ import {
   ShieldCheck,
   Truck,
   Search,
+  QrCode,
+  Smartphone,
+  RefreshCw,
 } from 'lucide-react';
 
 // ============================================================================
@@ -906,6 +909,150 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     }
   };
 
+  const [cfSession, setCfSession] = useState<{
+    cfOrderId: string;
+    paymentSessionId: string;
+    mode: string;
+    upiChannel: 'intent' | 'qrcode' | 'collect';
+    qrCodePayload?: string;
+    upiIntentLinks?: {
+      default?: string;
+      gpay?: string;
+      phonepe?: string;
+      paytm?: string;
+      bhim?: string;
+    };
+    expiresAt: string;
+  } | null>(null);
+  const [cfChannel, setCfChannel] = useState<'intent' | 'qrcode'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 'intent' : 'qrcode'
+  );
+  const [cfStatusMsg, setCfStatusMsg] = useState<string | null>(null);
+
+  const initiateCashfreeUpiSession = async (
+    order: OrderRecord,
+    channel: 'intent' | 'qrcode'
+  ) => {
+    setCfStatusMsg(null);
+    try {
+      const res = await fetch('/api/payments/create', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          orderId: order.id,
+          channel,
+          guestAccessToken: order.guestAccessToken,
+          deviceType: channel === 'intent' ? 'mobile' : 'desktop',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.paymentSessionId) {
+        setCfSession(data);
+      } else if (data.alreadyPaid) {
+        setCompletedOrder(order);
+        setPendingOrder(null);
+      } else if (data.error) {
+        setCfStatusMsg(data.error);
+      }
+    } catch {
+      setCfStatusMsg('Unable to initialize Cashfree UPI session.');
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingOrder) {
+      setCfSession(null);
+      return;
+    }
+    if (!cfSession) {
+      void initiateCashfreeUpiSession(pendingOrder, cfChannel);
+    }
+  }, [pendingOrder, cfChannel]);
+
+  // Poll authoritative Cashfree payment status every 4 seconds while payment session is pending
+  useEffect(() => {
+    if (!pendingOrder || !cfSession) return;
+    let active = true;
+    const poll = window.setInterval(async () => {
+      try {
+        const res = await fetch(
+          `/api/payments/${encodeURIComponent(
+            pendingOrder.id
+          )}/status?guestAccessToken=${encodeURIComponent(
+            pendingOrder.guestAccessToken || ''
+          )}`,
+          { credentials: 'include' }
+        );
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        if (data.paymentStatus === 'success') {
+          setCompletedOrder({
+            ...pendingOrder,
+            paymentStatus: 'verified',
+            paymentReference: data.cfPaymentId || pendingOrder.paymentReference,
+            orderStatus: data.fulfillmentStatus || 'payment_verified',
+          });
+          setPendingOrder(null);
+        }
+      } catch {
+        // Silent retry on next interval
+      }
+    }, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(poll);
+    };
+  }, [pendingOrder, cfSession]);
+
+  const handleCashfreeReconcile = async (
+    simulateOutcome?: 'success' | 'failed'
+  ) => {
+    if (!pendingOrder || submitting) return;
+    setSubmitting(true);
+    setCfStatusMsg(null);
+    try {
+      const res = await fetch(
+        `/api/payments/${encodeURIComponent(pendingOrder.id)}/reconcile`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            guestAccessToken: pendingOrder.guestAccessToken,
+            simulateOutcome,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (res.ok && data.order) {
+        if (data.paymentStatus === 'success' || data.order.paymentStatus === 'verified') {
+          setCompletedOrder({
+            ...data.order,
+            customer: pendingOrder.customer,
+            guestAccessToken: pendingOrder.guestAccessToken,
+          });
+          setPendingOrder(null);
+        } else {
+          setPendingOrder({
+            ...data.order,
+            customer: pendingOrder.customer,
+            guestAccessToken: pendingOrder.guestAccessToken,
+          });
+          setCfStatusMsg(
+            lang === 'mr'
+              ? `पेमेंट स्थिती: ${data.paymentStatus}. आपण पुन्हा प्रयत्न करू शकता.`
+              : `Payment status: ${data.paymentStatus}. You may retry UPI payment.`
+          );
+        }
+      } else if (data.error) {
+        setCfStatusMsg(data.error);
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handlePaymentVerification = async (outcome: 'success' | 'failed') => {
     if (!pendingOrder || submitting) return;
     setSubmitting(true);
@@ -1121,6 +1268,160 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                       </span>
                     </div>
                   )}
+
+                  {/* CASHFREE UPI-ONLY PAYMENT PANEL (MOBILE INTENT + DESKTOP DYNAMIC QR) */}
+                  <div
+                    data-testid="cashfree-upi-panel"
+                    className="rounded-2xl border border-[#243B8A]/25 bg-white p-5 space-y-5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6E1D6] pb-3">
+                      <div>
+                        <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#243B8A] font-bold">
+                          Cashfree Payments · UPI Only
+                        </p>
+                        <p className="text-[13px] text-[#525665]">
+                          {lang === 'mr'
+                            ? 'केवळ UPI (GPay, PhonePe, Paytm, BHIM) · कार्ड किंवा नेटबँकिंग नाही'
+                            : 'UPI only (GPay, PhonePe, Paytm, BHIM) — zero surcharge'}
+                        </p>
+                      </div>
+                      <div className="inline-flex rounded-xl border border-[#E6E1D6] bg-[#FFFDF7] p-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCfChannel('qrcode');
+                            setCfSession(null);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                            cfChannel === 'qrcode'
+                              ? 'bg-[#243B8A] text-[#FFFDF7]'
+                              : 'text-[#252832]'
+                          }`}
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                          <span>{lang === 'mr' ? 'डायनॅमिक QR' : 'Dynamic QR'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCfChannel('intent');
+                            setCfSession(null);
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                            cfChannel === 'intent'
+                              ? 'bg-[#243B8A] text-[#FFFDF7]'
+                              : 'text-[#252832]'
+                          }`}
+                        >
+                          <Smartphone className="w-3.5 h-3.5" />
+                          <span>{lang === 'mr' ? 'मोबाईल UPI अ‍ॅप' : 'UPI App Intent'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {cfStatusMsg && (
+                      <p className="text-[13px] text-[#B42318] bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5">
+                        {cfStatusMsg}
+                      </p>
+                    )}
+
+                    {cfSession ? (
+                      <div className="space-y-4">
+                        {cfChannel === 'qrcode' ? (
+                          <div className="flex flex-col sm:flex-row items-center gap-5 p-4 rounded-2xl bg-[#FAF8F3] border border-[#E5E0D5]">
+                            <div className="w-36 h-36 rounded-2xl bg-white border-2 border-[#243B8A]/25 flex flex-col items-center justify-center p-3 text-center shrink-0">
+                              <QrCode className="w-20 h-20 text-[#243B8A]" />
+                              <span className="text-[10px] font-mono font-bold text-[#525665] mt-1">
+                                ₹{pendingOrder.grandTotal} · UPI QR
+                              </span>
+                            </div>
+                            <div className="space-y-2 text-[13px] text-[#3F4352]">
+                              <p className="font-semibold text-[#252832]">
+                                {lang === 'mr'
+                                  ? 'तुमच्या फोनवरील कोणत्याही UPI अ‍ॅपने QR स्कॅन करा'
+                                  : 'Scan with Google Pay, PhonePe, Paytm, or BHIM'}
+                              </p>
+                              <p className="font-mono text-[11.5px] text-[#525665] break-all">
+                                Session: {cfSession.cfOrderId} ({cfSession.mode})
+                              </p>
+                              <p className="text-[12px] text-[#243B8A] font-medium">
+                                {lang === 'mr'
+                                  ? 'पेमेंट होताच ऑर्डर स्थिती आपोआप अद्ययावत होईल (साठा १५ मिनिटांसाठी राखीव).'
+                                  : 'Status updates automatically upon Cashfree verification (stock reserved for 15 mins).'}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                            {[
+                              { key: 'gpay', label: 'Google Pay' },
+                              { key: 'phonepe', label: 'PhonePe' },
+                              { key: 'paytm', label: 'Paytm' },
+                              { key: 'bhim', label: 'BHIM UPI' },
+                            ].map((app) => {
+                              const href =
+                                cfSession.upiIntentLinks?.[
+                                  app.key as keyof typeof cfSession.upiIntentLinks
+                                ] || cfSession.upiIntentLinks?.default;
+                              return (
+                                <a
+                                  key={app.key}
+                                  href={href || '#upi'}
+                                  onClick={(e) => {
+                                    if (!href || href.startsWith('cashfree-sandbox-')) {
+                                      e.preventDefault();
+                                      setCfStatusMsg(
+                                        lang === 'mr'
+                                          ? `${app.label} UPI इंटेंट सँडबॉक्स मोडमध्ये तयार आहे. खालील बटणाने पडताळणी पूर्ण करा.`
+                                          : `${app.label} UPI Intent ready in sandbox mode. Confirm payment below.`
+                                      );
+                                    }
+                                  }}
+                                  className="px-3 py-3 rounded-xl bg-[#FAF8F3] hover:bg-[#243B8A] hover:text-[#FFFDF7] border border-[#E5E0D5] text-center text-[13px] font-semibold transition-colors"
+                                >
+                                  {app.label}
+                                </a>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            data-testid="cashfree-check-status-btn"
+                            onClick={() => handleCashfreeReconcile()}
+                            className="px-4 py-2.5 rounded-xl bg-[#FFFDF7] border border-[#243B8A]/30 text-[#243B8A] text-[13px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#243B8A]/5 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'mr' ? 'UPI स्थिती तपासा' : 'Check UPI Status'}
+                            </span>
+                          </button>
+                          {cfSession.mode === 'sandbox_simulated' && (
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              data-testid="cashfree-sandbox-confirm-btn"
+                              onClick={() => handleCashfreeReconcile('success')}
+                              className="px-4 py-2.5 rounded-xl bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-[13px] font-semibold cursor-pointer"
+                            >
+                              {lang === 'mr'
+                                ? `Cashfree UPI सँडबॉक्स पुष्टी (₹${pendingOrder.grandTotal})`
+                                : `Confirm Cashfree Sandbox UPI (₹${pendingOrder.grandTotal})`}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-[13px] text-[#525665]">
+                        {lang === 'mr'
+                          ? 'Cashfree UPI सत्र तयार होत आहे...'
+                          : 'Creating secure Cashfree UPI session...'}
+                      </p>
+                    )}
+                  </div>
 
                   <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-4">
                     <button

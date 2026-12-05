@@ -776,12 +776,51 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
   );
   const [leadingScale, setLeadingScale] = useState<
     'compact' | 'adaptive' | 'spacious'
-  >('adaptive');
+  >(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('akath_reader_prefs_v1') || '{}');
+      return saved.leadingScale === 'compact' || saved.leadingScale === 'spacious'
+        ? saved.leadingScale
+        : 'adaptive';
+    } catch {
+      return 'adaptive';
+    }
+  });
   const [readingSurface, setReadingSurface] = useState<
     'cream' | 'sepia' | 'ink'
-  >('cream');
+  >(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('akath_reader_prefs_v1') || '{}');
+      return saved.readingSurface === 'sepia' || saved.readingSurface === 'ink'
+        ? saved.readingSurface
+        : 'cream';
+    } catch {
+      return 'cream';
+    }
+  });
+  const [fontSizeScale, setFontSizeScale] = useState<'sm' | 'md' | 'lg'>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('akath_reader_prefs_v1') || '{}');
+      return saved.fontSizeScale === 'sm' || saved.fontSizeScale === 'lg'
+        ? saved.fontSizeScale
+        : 'md';
+    } catch {
+      return 'md';
+    }
+  });
   const [copiedQuoteKey, setCopiedQuoteKey] = useState<string | null>(null);
   const [mobileOutlineOpen, setMobileOutlineOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'akath_reader_prefs_v1',
+        JSON.stringify({ leadingScale, readingSurface, fontSizeScale })
+      );
+    } catch {
+      // Ignore storage quota restrictions
+    }
+  }, [leadingScale, readingSurface, fontSizeScale]);
   const lastScrollYRef = useRef<number>(0);
 
   // Touch-gesture motion values for the mobile reading companion bottom-sheet drawer
@@ -1069,6 +1108,35 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               </span>
             </button>
 
+            {/* Marathi Text Size Switcher (A- / A / A+) */}
+            <div
+              role="group"
+              aria-label={lang === 'mr' ? 'अक्षरांचा आकार' : 'Reading Font Size'}
+              className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-[#F7F3E8] border border-[#E6DFCE]"
+            >
+              {(
+                [
+                  { id: 'sm', label: 'A−' },
+                  { id: 'md', label: 'A' },
+                  { id: 'lg', label: 'A+' },
+                ] as const
+              ).map((sz) => (
+                <button
+                  key={sz.id}
+                  type="button"
+                  onClick={() => setFontSizeScale(sz.id)}
+                  aria-pressed={fontSizeScale === sz.id}
+                  className={`px-2 py-1 rounded-md text-[11.5px] font-semibold transition-colors cursor-pointer ${
+                    fontSizeScale === sz.id
+                      ? 'bg-[#243B8A] text-[#FFFDF7]'
+                      : 'text-[#5A5F72] hover:text-[#252832]'
+                  }`}
+                >
+                  {sz.label}
+                </button>
+              ))}
+            </div>
+
             {/* Reading Comfort Surface Switcher (Cream / Sepia / Ink) */}
             <div
               role="group"
@@ -1190,8 +1258,16 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               {/* Lead Paragraph with Dynamic Viewport Marathi Line-Height */}
               <p
                 data-testid="article-lead-paragraph"
-                style={{ lineHeight: dynamicLineHeight }}
-                className="font-serif text-[19px] sm:text-[21px] mb-8 transition-[line-height] duration-300"
+                style={{
+                  lineHeight: dynamicLineHeight,
+                  fontSize:
+                    fontSizeScale === 'lg'
+                      ? '1.38rem'
+                      : fontSizeScale === 'sm'
+                      ? '1.08rem'
+                      : undefined,
+                }}
+                className="font-serif text-[19px] sm:text-[21px] mb-8 transition-[line-height,font-size] duration-200"
               >
                 {article.leadParagraph}
               </p>
@@ -1199,8 +1275,16 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
               {/* Long-Form Marathi Essay Sections */}
               <div
                 data-testid="article-immersive-prose"
-                style={{ lineHeight: dynamicLineHeight }}
-                className="space-y-10 prose-marathi-immersive"
+                style={{
+                  lineHeight: dynamicLineHeight,
+                  fontSize:
+                    fontSizeScale === 'lg'
+                      ? '1.22rem'
+                      : fontSizeScale === 'sm'
+                      ? '0.96rem'
+                      : undefined,
+                }}
+                className="space-y-10 prose-marathi-immersive transition-[font-size] duration-200"
               >
                 {article.sections.map((sec) => (
                   <section key={sec.id} id={`section-${sec.id}`} className="space-y-5">
@@ -1215,13 +1299,23 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
                       </p>
                     ))}
                     {sec.pullQuote && (
-                      <blockquote className="my-8 bg-[#FFD966]/20 border border-[#FFD966] rounded-2xl p-6 font-serif text-[21px] leading-[1.65] space-y-3">
+                      <blockquote
+                        className={`my-8 rounded-2xl p-6 font-serif text-[21px] leading-[1.65] space-y-3 border ${
+                          readingSurface === 'ink'
+                            ? 'bg-[#FFD966]/10 border-[#FFD966]/45 text-[#FFFDF7]'
+                            : 'bg-[#FFD966]/20 border-[#FFD966]'
+                        }`}
+                      >
                         <p>“{sec.pullQuote}”</p>
                         <div className="flex justify-end">
                           <button
                             type="button"
                             onClick={() => handleCopyPullQuote(sec.pullQuote!, sec.id)}
-                            className="text-[12px] font-mono font-semibold text-[#243B8A] hover:underline cursor-pointer"
+                            className={`text-[12px] font-mono font-semibold hover:underline cursor-pointer ${
+                              readingSurface === 'ink'
+                                ? 'text-[#FFD966]'
+                                : 'text-[#243B8A]'
+                            }`}
                           >
                             {copiedQuoteKey === sec.id
                               ? lang === 'mr'

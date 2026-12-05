@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, lazy, Suspense } from 'react';
 import { useLanguage } from '../i18n/translations';
 import { validateEmail } from '../utils/validation';
 import {
@@ -10,9 +10,14 @@ import {
   Phone,
   ChevronDown,
 } from 'lucide-react';
-import { StorybookFooterLandscape } from './StorybookFooterLandscape';
 import { HalftoneBackdropPlate } from './IndianHalftoneArt';
 import { PUBLISHER_IDENTITY } from '../data/seedData';
+
+const StorybookFooterLandscape = lazy(() =>
+  import('./StorybookFooterLandscape').then((m) => ({
+    default: m.StorybookFooterLandscape,
+  }))
+);
 
 interface FooterProps {
   onNavigate: (path: string) => void;
@@ -38,6 +43,7 @@ export const Footer: React.FC<FooterProps> = React.memo(({
   const [submitting, setSubmitting] = useState(false);
   const [openReaderServices, setOpenReaderServices] = useState(false);
   const [openContact, setOpenContact] = useState(false);
+  const [shouldLoadLandscape, setShouldLoadLandscape] = useState(false);
 
   const emailInputRef = useRef<HTMLInputElement>(null);
   const footerRef = useRef<HTMLElement>(null);
@@ -65,29 +71,32 @@ export const Footer: React.FC<FooterProps> = React.memo(({
     const node = footerRef.current;
     if (!node) return;
 
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
+    if (typeof IntersectionObserver === 'undefined') {
+      setShouldLoadLandscape(true);
       return;
     }
 
-    if (typeof IntersectionObserver === 'undefined') {
-      return;
-    }
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          node.classList.toggle('akath-footer-offscreen', !entry.isIntersecting);
           if (entry.isIntersecting) {
-            closingLineRef.current?.classList.add('is-entering');
-            wordmarkBannerRef.current?.classList.add('is-visible');
+            setShouldLoadLandscape(true);
+          }
+          if (!reducedMotion) {
+            node.classList.toggle('akath-footer-offscreen', !entry.isIntersecting);
+            if (entry.isIntersecting) {
+              closingLineRef.current?.classList.add('is-entering');
+              wordmarkBannerRef.current?.classList.add('is-visible');
+            }
           }
         }
       },
-      { threshold: 0.02, rootMargin: '120px 0px 120px 0px' }
+      { threshold: 0.01, rootMargin: '360px 0px 180px 0px' }
     );
 
     observer.observe(node);
@@ -815,8 +824,14 @@ export const Footer: React.FC<FooterProps> = React.memo(({
         </a>
 
         {/* Unified 16-Bit Pixel-Art Side-Scrolling Landscape & Sprite Tortoise Stage */}
-        <div className="relative z-20">
-          <StorybookFooterLandscape />
+        <div className="relative z-20 min-h-[168px] sm:min-h-[220px]">
+          {shouldLoadLandscape ? (
+            <Suspense fallback={<div className="h-[168px] sm:h-[220px]" aria-hidden="true" />}>
+              <StorybookFooterLandscape />
+            </Suspense>
+          ) : (
+            <div className="h-[168px] sm:h-[220px]" aria-hidden="true" />
+          )}
         </div>
       </div>
     </footer>

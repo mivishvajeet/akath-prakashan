@@ -115,46 +115,115 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
   const q = query.trim().toLowerCase();
 
+  const expandedTokens = useMemo<string[][]>(() => {
+    if (!q) return [];
+    const PHONETIC_ALIASES: Record<string, string[]> = {
+      scholar: ['स्कॉलर', 'scholar', 'ainapure'],
+      skolar: ['स्कॉलर', 'scholar'],
+      juice: ['ज्यूस', 'juice'],
+      dhukyachi: ['धुक्याची', 'dhukyachi', 'dulai'],
+      dulai: ['दुलई', 'dulai', 'dhukyachi'],
+      lokshahi: ['लोकशाही', 'lokshahi', 'democracy', 'social'],
+      democracy: ['लोकशाही', 'lokshahi', 'samajmadhyam'],
+      social: ['समाजमाध्यम', 'lokshahi', 'social'],
+      media: ['समाजमाध्यम', 'lokshahi', 'media'],
+      samajmadhyam: ['समाजमाध्यम', 'लोकशाही'],
+      ainapure: ['ऐनापुरे', 'ainapure'],
+      waghmare: ['वाघमारे', 'waghmare'],
+      anuratna: ['अनुरत्न', 'waghmare'],
+      yelkadre: ['येलकदरे', 'yelkadre'],
+      akhilesh: ['आखिलेश', 'yelkadre'],
+      kavita: ['कविता', 'poetry'],
+      poetry: ['कविता', 'काव्य'],
+      katha: ['कथा', 'दीर्घकथा', 'story'],
+      story: ['कथा', 'दीर्घकथा'],
+      stories: ['कथा', 'दीर्घकथा'],
+      marathi: ['मराठी', 'marathi'],
+      nanded: ['नांदेड', 'nanded'],
+      akath: ['अकथ', 'akath'],
+      vachankatta: ['वाचनकट्टा', 'vachankatta'],
+    };
+    const rawTokens = q.split(/\s+/).filter(Boolean);
+    return rawTokens.map((tok) => {
+      const aliases = new Set<string>([tok]);
+      for (const [key, vals] of Object.entries(PHONETIC_ALIASES)) {
+        if (key.includes(tok) || tok.includes(key)) {
+          vals.forEach((v) => aliases.add(v.toLowerCase()));
+        }
+      }
+      return Array.from(aliases);
+    });
+  }, [q]);
+
+  const matchesBilingual = useCallback(
+    (fields: Array<string | undefined>) => {
+      if (expandedTokens.length === 0) return true;
+      const haystack = fields.filter(Boolean).join(' ').toLowerCase();
+      return expandedTokens.every((alts) =>
+        alts.some((term) => haystack.includes(term))
+      );
+    },
+    [expandedTokens]
+  );
+
+  const authorNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const a of authors) {
+      map.set(a.id, `${a.name} ${a.transliteratedName}`);
+    }
+    return map;
+  }, [authors]);
+
   const matchedBooks = useMemo(
     () =>
       q
-        ? books.filter(
-            (b) =>
-              b.title.toLowerCase().includes(q) ||
-              (b.subtitle && b.subtitle.toLowerCase().includes(q)) ||
-              b.transliteratedTitle.toLowerCase().includes(q) ||
-              b.category.toLowerCase().includes(q) ||
-              b.topics.some((topic) => topic.toLowerCase().includes(q))
+        ? books.filter((b) =>
+            matchesBilingual([
+              b.title,
+              b.subtitle,
+              b.transliteratedTitle,
+              b.slug,
+              b.category,
+              b.description,
+              authorNameById.get(b.authorId),
+              ...b.topics,
+            ])
           )
         : books.slice(0, 3),
-    [books, q]
+    [books, q, matchesBilingual, authorNameById]
   );
 
   const matchedAuthors = useMemo(
     () =>
       q
-        ? authors.filter(
-            (a) =>
-              a.name.toLowerCase().includes(q) ||
-              a.transliteratedName.toLowerCase().includes(q) ||
-              a.region.toLowerCase().includes(q)
+        ? authors.filter((a) =>
+            matchesBilingual([
+              a.name,
+              a.transliteratedName,
+              a.slug,
+              a.region,
+              a.literaryRole,
+            ])
           )
         : authors.slice(0, 2),
-    [authors, q]
+    [authors, q, matchesBilingual]
   );
 
   const matchedArticles = useMemo(
     () =>
       q
-        ? articles.filter(
-            (art) =>
-              art.title.toLowerCase().includes(q) ||
-              art.transliteratedTitle.toLowerCase().includes(q) ||
-              art.contributorName.toLowerCase().includes(q) ||
-              art.categoryMarathi.toLowerCase().includes(q)
+        ? articles.filter((art) =>
+            matchesBilingual([
+              art.title,
+              art.transliteratedTitle,
+              art.slug,
+              art.contributorName,
+              art.categoryMarathi,
+              art.leadParagraph,
+            ])
           )
         : articles.slice(0, 2),
-    [articles, q]
+    [articles, q, matchesBilingual]
   );
 
   const showRecentSection = !q && recentSearches.length > 0;
