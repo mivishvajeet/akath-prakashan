@@ -79,10 +79,31 @@
     letter-spacing: 0;
   }
 
-  /* Accessible visible focus ring */
+  /* Accessible visible focus ring & crisp touch tap feedback */
   :focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
+  }
+
+  button, a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@keyframes akath-route-progress-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
+}
+
+.akath-route-progress {
+  animation: akath-route-progress-slide 1.1s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .akath-route-progress {
+    animation: none;
+    width: 100%;
   }
 }
 
@@ -3644,6 +3665,68 @@
   animation-play-state: paused !important;
 }
 
+/* =========================================================================
+   Archival Paper Surface & Subtle Compositor Animations
+   Clean matte cotton-rag paper tone — zero noisy dot patterns, locked 60fps
+   ========================================================================= */
+.akath-halftone-paper {
+  background-color: #FAF7F0;
+}
 
+.akath-halftone-dots {
+  background-image: none;
+}
 
+.akath-halftone-dark-dots {
+  background-image: none;
+}
 
+@keyframes akath-hero-book-levitate {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -5px, 0);
+  }
+}
+
+.akath-hero-book-float {
+  animation: akath-hero-book-levitate 5.4s ease-in-out infinite;
+  will-change: transform;
+}
+
+@keyframes akath-medallion-glow-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.18);
+    opacity: 0.15;
+  }
+}
+
+.akath-medallion-pulse {
+  animation: akath-medallion-glow-pulse 2.6s ease-in-out infinite;
+}
+
+.akath-stage-paused .akath-stage-loupe,
+.akath-stage-paused .akath-stage-quill,
+.akath-stage-paused .akath-stage-proof-mark,
+.akath-stage-paused .akath-stage-caliper,
+.akath-stage-paused .akath-stage-stamp,
+.akath-stage-paused .akath-stage-book,
+.akath-stage-paused .akath-stage-flow-line,
+.akath-stage-paused .akath-hero-book-float,
+.akath-stage-paused .akath-medallion-pulse {
+  animation-play-state: paused !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .akath-hero-book-float,
+  .akath-medallion-pulse {
+    animation: none !important;
+  }
+}

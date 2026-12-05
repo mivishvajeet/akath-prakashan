@@ -258,12 +258,16 @@ export const HeroInteractiveBookPlinth: React.FC<
             ref={stageRef}
             onMouseMove={handleStageMouseMove}
             onMouseLeave={handleStageMouseLeave}
-            className="lg:col-span-6 relative rounded-2xl bg-gradient-to-b from-[#FAF6EC]/85 to-[#F3EDE0]/60 border border-[#E5DEC9]/80 px-4 py-6 sm:py-8 min-h-[275px] sm:min-h-[320px] flex items-center justify-center overflow-hidden [perspective:1200px]"
+            className="lg:col-span-6 relative rounded-2xl akath-halftone-paper border border-[#E3DAC6] px-4 py-6 sm:py-8 min-h-[285px] sm:min-h-[330px] flex items-center justify-center overflow-hidden [perspective:1200px]"
           >
-            {/* Soft Studio Floor Grounding Shadow */}
+            {/* Zero-Blur Radial Studio Floor Shadow */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 w-[58%] h-5 rounded-full bg-[#1C1917]/15 blur-lg"
+              className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 w-[56%] h-6 rounded-full"
+              style={{
+                background:
+                  'radial-gradient(ellipse at center, rgba(24,26,32,0.22) 0%, rgba(24,26,32,0.08) 48%, rgba(24,26,32,0) 75%)',
+              }}
             />
 
             <AnimatePresence mode="wait">
@@ -399,7 +403,11 @@ export const HeroInteractiveBookPlinth: React.FC<
                     }}
                     onClick={() => onNavigate(`/books/${activeHeroBook.slug}`)}
                   >
-                    <div className="relative w-[150px] sm:w-[178px] rounded-r-md shadow-[0_26px_38px_-14px_rgba(28,25,23,0.34)]">
+                    <div
+                      className={`relative w-[150px] sm:w-[178px] rounded-r-md shadow-[0_26px_38px_-14px_rgba(24,26,32,0.34)] ${
+                        tilt.rx === 0 && tilt.ry === 0 ? 'akath-hero-book-float' : ''
+                      }`}
+                    >
                       {/* Tactile Book Spine & Page Edge Depth */}
                       <div
                         aria-hidden="true"

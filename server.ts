@@ -1,5 +1,6 @@
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
+import fs from 'node:fs';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -78,6 +79,7 @@ import {
   mergeCartItems,
 } from './src/server/authStore';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import {
   inventoryMovementsStore,
   mediaAssetsStore,
@@ -128,6 +130,52 @@ const PORT = resolveServerPort();
 const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'akath_sid';
 const SESSION_TTL_MS =
   Math.max(1, Number(process.env.SESSION_TTL_HOURS) || 24) * 60 * 60 * 1000;
+
+// Lightweight zero-dependency Brotli / Gzip HTTP compression for text, JS, CSS, JSON & SVG
+const COMPRESSIBLE_CT_RE =
+  /^(text\/|application\/(javascript|json|xml|manifest\+json)|image\/svg\+xml)/i;
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const acceptEncoding = String(req.headers['accept-encoding'] || '');
+  const useBr = /\bbr\b/i.test(acceptEncoding);
+  const useGzip = !useBr && /\bgzip\b/i.test(acceptEncoding);
+  if ((!useBr && !useGzip) || req.method === 'HEAD') {
+    return next();
+  }
+
+  const origSend = res.send.bind(res);
+  res.send = function compressedSend(body?: unknown): Response {
+    try {
+      if (res.headersSent || res.getHeader('Content-Encoding')) {
+        return origSend(body as never);
+      }
+      const rawBuf = Buffer.isBuffer(body)
+        ? body
+        : typeof body === 'string'
+        ? Buffer.from(body, 'utf8')
+        : null;
+      if (!rawBuf || rawBuf.length < 1024) {
+        return origSend(body as never);
+      }
+      const ct = String(res.getHeader('Content-Type') || '');
+      if (ct && !COMPRESSIBLE_CT_RE.test(ct)) {
+        return origSend(body as never);
+      }
+      const compressed = useBr
+        ? zlib.brotliCompressSync(rawBuf, {
+            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+          })
+        : zlib.gzipSync(rawBuf, { level: 6 });
+      res.setHeader('Content-Encoding', useBr ? 'br' : 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', String(compressed.length));
+      return origSend(compressed as never);
+    } catch {
+      return origSend(body as never);
+    }
+  };
+  next();
+});
 
 app.use(
   express.json({
@@ -5880,7 +5928,10 @@ app.post('/api/analytics/event', (req, res) => {
 
 async function startServer() {
   const publicAssetsPath = path.join(process.cwd(), 'public', 'assets');
-  app.use('/assets', express.static(publicAssetsPath));
+  app.use(
+    '/assets',
+    express.static(publicAssetsPath, { maxAge: '365d', immutable: true })
+  );
 
   // Normalize nested-route requests for Vite modules and static assets (e.g. /books/src/main.tsx -> /src/main.tsx)
   // Guard: never slice requests that already start at a valid root prefix (such as /src/assets/images/...)
@@ -5925,7 +5976,56 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), 'dist');
     const assetsPath = path.join(distPath, 'assets');
-    app.use('/assets', express.static(assetsPath));
+    const compressedAssetCache = new Map<string, { contentType: string; br: Buffer; gz: Buffer }>();
+    const STATIC_COMPRESS_EXT: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.svg': 'image/svg+xml',
+    };
+    app.use('/assets', (req, res, next) => {
+      if (req.method !== 'GET') return next();
+      const ext = path.extname(req.path).toLowerCase();
+      const contentType = STATIC_COMPRESS_EXT[ext];
+      if (!contentType) return next();
+      const ae = String(req.headers['accept-encoding'] || '');
+      const encoding = /\bbr\b/i.test(ae) ? 'br' : /\bgzip\b/i.test(ae) ? 'gzip' : '';
+      if (!encoding) return next();
+      const safeRel = path.normalize(req.path).replace(/^(\.\.(\/|\\|$))+/, '');
+      const fullPath = path.resolve(assetsPath, '.' + safeRel);
+      if (!fullPath.startsWith(assetsPath + path.sep) || !fs.existsSync(fullPath)) {
+        return next();
+      }
+      let entry = compressedAssetCache.get(fullPath);
+      if (!entry) {
+        try {
+          const raw = fs.readFileSync(fullPath);
+          if (raw.length < 1024) return next();
+          entry = {
+            contentType,
+            br: zlib.brotliCompressSync(raw, {
+              params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 6 },
+            }),
+            gz: zlib.gzipSync(raw, { level: 6 }),
+          };
+          compressedAssetCache.set(fullPath, entry);
+        } catch {
+          return next();
+        }
+      }
+      const payload = encoding === 'br' ? entry.br : entry.gz;
+      res.setHeader('Content-Type', entry.contentType);
+      res.setHeader('Content-Encoding', encoding);
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Content-Length', String(payload.length));
+      return res.end(payload);
+    });
+    app.use(
+      '/assets',
+      express.static(assetsPath, { maxAge: '365d', immutable: true })
+    );
     app.use((req, res, next) => {
       if (req.path.startsWith('/assets/')) {
         return next();

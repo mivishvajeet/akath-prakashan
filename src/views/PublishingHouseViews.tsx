@@ -8,7 +8,10 @@ import {
 } from '../types/publishing';
 import { BookCard } from '../components/BookCard';
 import { AnimatedTortoiseEmblem } from '../components/SarvamIllustrations';
-import { AboutLandscapeBackdrop } from '../components/HeroInteractiveShowcase';
+import {
+  HalftoneMastheadShell,
+  HalftonePrintCardImage,
+} from '../components/IndianHalftoneArt';
 import { PUBLISHER_IDENTITY } from '../data/seedData';
 import { useLanguage } from '../i18n/translations';
 import { validateEmail, validateIndianPhone } from '../utils/validation';
@@ -40,27 +43,27 @@ export const AuthorsListView: React.FC<AuthorsListViewProps> = ({
   const { lang, t } = useLanguage();
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen">
-      <section className="bg-white border-b border-[#E6DFCE] sarvam-aura">
+    <div className="bg-[#FBF7EE] text-[#181A20] min-h-screen">
+      <HalftoneMastheadShell scene="peacock-cream">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35 }}
           className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14"
         >
-          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#243B8A] mb-1.5">
-            <span className="font-mono px-1.5 py-0.5 rounded bg-[#FFD966]/65 text-[#252832] font-bold">01</span>
+          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#8C3D2B] mb-1.5">
+            <span className="font-mono">01</span>
             <span aria-hidden="true">·</span>
             <span>{t.home.authorsEyebrow}</span>
           </div>
-          <h1 className="type-page-heading text-[#252832]">{t.home.authorsTitle}</h1>
-          <p className="mt-2.5 prose-marathi text-[#5A5F72] max-w-[62ch]">
+          <h1 className="type-page-heading text-[#181A20]">{t.home.authorsTitle}</h1>
+          <p className="mt-2.5 prose-marathi text-[#3C3833] max-w-[62ch]">
             {lang === 'mr'
               ? 'महाराष्ट्राच्या विविध भूभागांतून, भाषिक प्रवाहांतून आणि साहित्यप्रकारांतून समकालीन मराठी साहित्याला समृद्ध करणारे लेखक, कवी आणि समीक्षक.'
               : 'Contemporary Marathi novelists, poets, essayists, and translators from across Maharashtra published by Akath Prakashan.'}
           </p>
         </motion.div>
-      </section>
+      </HalftoneMastheadShell>
 
       <section className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -162,33 +165,34 @@ export const AuthorDetailView: React.FC<AuthorDetailViewProps> = ({
   const authorArticles = articles.filter((a) => a.authorId === author.id);
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen">
-      <div className="bg-white border-b border-[#E6DFCE]">
-        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+    <div className="akath-halftone-paper text-[#181A20] min-h-screen">
+      <HalftoneMastheadShell scene="spiti-valley-pass">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-3">
           <button
             type="button"
             onClick={() => onNavigate('/authors')}
-            className="inline-flex items-center gap-2 text-[14px] font-medium text-[#5A5F72] hover:text-[#243B8A]"
+            className="inline-flex items-center gap-2 text-[14px] font-semibold text-[#4E4B45] hover:text-[#1E357A] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{t.nav.authors}</span>
           </button>
+          <p className="text-[12px] font-mono uppercase tracking-[0.14em] font-semibold text-[#8C3D2B]">
+            {author.literaryRole} · {author.region}
+          </p>
+          <h1 className="type-page-heading text-[#181A20]">{author.name}</h1>
         </div>
-      </div>
+      </HalftoneMastheadShell>
 
       <section className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14 space-y-12">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.32 }}
-          className="bg-white rounded-3xl border border-[#E6DFCE] p-6 sm:p-10 max-w-3xl space-y-4"
+          className="relative bg-[#FFFFFF] rounded-2xl border border-[#E4DCCB] p-6 sm:p-10 max-w-3xl space-y-5 shadow-[0_18px_40px_-28px_rgba(20,21,25,0.14)]"
         >
-          <p className="text-[13px] font-semibold text-[#243B8A]">
-            {author.literaryRole} · {author.region}
-          </p>
-          <h1 className="type-page-heading text-[#252832]">{author.name}</h1>
-          <p className="prose-marathi text-[#5A5F72]">{author.biography}</p>
-          <blockquote className="bg-[#FFD966]/20 border border-[#FFD966] rounded-xl p-4 text-[15px] text-[#252832] italic">
+          <p className="prose-marathi text-[#3E3A35]">{author.biography}</p>
+          <div className="h-px w-full bg-[#E4DCCB]" aria-hidden="true" />
+          <blockquote className="bg-[#FAF7F0] border-l-2 border-[#B8924C] rounded-r-xl p-4 text-[15px] text-[#141519] italic">
             {author.editorialNote}
           </blockquote>
         </motion.div>
@@ -402,25 +406,13 @@ export const AboutAkathView: React.FC<AboutAkathViewProps> = ({
   ];
 
   return (
-    <div className="relative isolate bg-[#FAF6EC] text-[#1C1917] min-h-screen w-full max-w-[100vw] overflow-x-hidden selection:bg-[#243B8A]/15 selection:text-[#1C1917]">
-      {/* Whole-Page Layered Sahyadri Mountains & Nanded Godavari Dusk Landscape (Isolated Compositor Layer) */}
-      <div
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{ transform: 'translate3d(0, 0, 0)', contain: 'strict' }}
-      >
-        <AboutLandscapeBackdrop
-          surfaceHex="#FAF6EC"
-          topFadeRgba="rgba(250, 246, 236, 0.32)"
-          bottomFadeRgba="rgba(250, 246, 236, 0.62)"
-        />
-      </div>
-
+    <div className="relative isolate akath-halftone-paper text-[#1C1917] min-h-screen w-full max-w-[100vw] overflow-x-hidden selection:bg-[#243B8A]/15 selection:text-[#1C1917]">
       {/* ===================================================================
           0. ARCHIVAL DATELINE & STICKY CHAPTER NAVIGATION RIBBON
           =================================================================== */}
       <div
         data-testid="about-archival-dateline"
-        className="border-b border-[#DCD4C0] bg-[#FAF6EC]/98 sticky top-[58px] sm:top-[64px] z-20 w-full"
+        className="border-b border-[#E3DAC6] bg-[#FAF7F0]/98 sticky top-[104px] sm:top-[110px] xl:top-[66px] z-20 w-full"
       >
         <div className="max-w-[1360px] mx-auto px-3 sm:px-6 lg:px-10 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-4 min-w-0">
           {/* Interactive Exhibition Chapter Rail */}
@@ -479,30 +471,51 @@ export const AboutAkathView: React.FC<AboutAkathViewProps> = ({
         className="relative z-10 max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-14 lg:py-20 space-y-12 sm:space-y-20 min-w-0"
       >
         {/* =================================================================
-            SECTION 1: CENTERED UPRIGHT EDITORIAL MANIFESTO
+            SECTION 1: CENTERED UPRIGHT EDITORIAL MANIFESTO + 2K MONSOON RIDGE PLATE
             ================================================================= */}
         <div
           id="about-manifesto-top"
-          className="scroll-mt-36 space-y-6 sm:space-y-9 min-w-0 max-w-4xl mx-auto rounded-2xl bg-gradient-to-b from-[#FAF6EC]/92 via-[#FAF6EC]/86 to-[#FAF6EC]/72 border border-[#DCD4C0]/60 px-5 py-7 sm:px-10 sm:py-10"
+          className="relative scroll-mt-36 space-y-6 sm:space-y-9 min-w-0 max-w-4xl mx-auto rounded-2xl bg-[#FFFDF9] border border-[#E4DCCB] shadow-[0_20px_50px_-30px_rgba(20,21,25,0.14)] overflow-hidden"
         >
-          {/* Archival Editorial Header Resting Cleanly Over Illuminated Dusk Landscape */}
-          <div className="border-b border-[#DCD4C0]/85 pb-6 sm:pb-8 lg:pb-9 space-y-3 sm:space-y-4 max-w-3xl mx-auto text-center">
+          {/* Crisp 2K Indian Halftone Monsoon Ridge Editorial Banner Plate */}
+          <div className="relative w-full border-b border-[#E4DCCB]">
+            <HalftonePrintCardImage
+              scene="monsoon-ridge-hut"
+              aspectClass="aspect-[16/8] sm:aspect-[21/8]"
+              className="rounded-none"
+              objectPosition="center 46%"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-20"
+              style={{
+                background:
+                  'linear-gradient(180deg, rgba(255,253,249,0) 0%, rgba(255,253,249,0.92) 82%, #FFFDF9 100%)',
+              }}
+            />
+          </div>
+
+          <div className="px-5 pb-7 sm:px-10 sm:pb-10 space-y-6 sm:space-y-9">
+          {/* Archival Editorial Header */}
+          <div className="border-b border-[#E4DCCB] pb-6 sm:pb-8 lg:pb-9 space-y-3 sm:space-y-4 max-w-3xl mx-auto text-center">
             <p
               data-about-io-para="lead-eyebrow"
               style={{ '--io-stagger-index': 0 } as React.CSSProperties}
-              className="akath-about-io-para text-[10.5px] sm:text-[11.5px] font-mono uppercase tracking-[0.15em] sm:tracking-[0.2em] text-[#1D327A] font-bold"
+              className="akath-about-io-para text-[10.5px] sm:text-[11.5px] font-mono uppercase tracking-[0.15em] sm:tracking-[0.2em] text-[#7D3A2A] font-bold"
             >
               About Akath Prakashan · संपादकीय भूमिका · Nanded Imprint
             </p>
 
             <h1
               data-testid="about-headline-breathe"
-              className="akath-about-headline-breathe font-editorial-display not-italic text-[26px] sm:text-[40px] lg:text-[48px] font-extrabold text-[#141210] leading-[1.18] tracking-tight [text-wrap:balance]"
+              className="akath-about-headline-breathe font-editorial-display not-italic text-[26px] sm:text-[40px] lg:text-[48px] font-extrabold text-[#141519] leading-[1.18] tracking-tight [text-wrap:balance]"
             >
               काही पुस्तकं वाचून संपतात. काही मनात घर करतात.
             </h1>
 
-            <p className="akath-about-lead-breathe font-editorial-display italic font-bold text-[18px] sm:text-[24px] lg:text-[26px] text-[#1D327A] leading-[1.35]">
+            <div className="mx-auto h-px w-14 bg-[#B8924C]/65" aria-hidden="true" />
+
+            <p className="akath-about-lead-breathe font-editorial-display italic font-bold text-[18px] sm:text-[24px] lg:text-[26px] text-[#1E357A] leading-[1.35]">
               Some books end at the last page. Others stay with us.
             </p>
           </div>
@@ -590,6 +603,7 @@ export const AboutAkathView: React.FC<AboutAkathViewProps> = ({
               </div>
             </section>
           </div>
+          </div>
         </div>
 
         {/* =================================================================
@@ -612,9 +626,9 @@ export const AboutAkathView: React.FC<AboutAkathViewProps> = ({
             </h2>
           </div>
 
-          {/* Calm Imprint Seal (Static — No Tortoise Animation) */}
-          <div className="rounded-2xl bg-[#FFFDF7]/96 border border-[#DCD4C0]/85 p-5 sm:p-8 min-w-0">
-            <div className="flex flex-col items-center justify-center text-center space-y-3">
+          {/* Calm Imprint Seal Paired with 2K Mountain River Valley Plate (Static — No Tortoise Animation) */}
+          <div className="rounded-2xl bg-[#FFFDF9] border border-[#E4DCCB] p-5 sm:p-7 min-w-0 grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+            <div className="md:col-span-5 flex flex-col items-center justify-center text-center space-y-3">
               {/* Calm Static Tortoise Seal */}
               <div className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-[#FAF6EC] border border-[#C89D54]/75 flex items-center justify-center shrink-0">
                 <div
@@ -637,6 +651,15 @@ export const AboutAkathView: React.FC<AboutAkathViewProps> = ({
                   One Manuscript · One Book · One Reader at a Time
                 </p>
               </div>
+            </div>
+
+            <div className="md:col-span-7 overflow-hidden rounded-xl border border-[#E4DCCB]">
+              <HalftonePrintCardImage
+                scene="mountain-river-valley"
+                aspectClass="aspect-[16/9]"
+                className="rounded-none"
+                objectPosition="center center"
+              />
             </div>
           </div>
 
@@ -788,13 +811,23 @@ export const AboutAkathView: React.FC<AboutAkathViewProps> = ({
           className="akath-seq-step akath-about-io-block is-revealed scroll-mt-28 max-w-5xl mx-auto w-full min-w-0 rounded-xl bg-[#FFFDF7]/96 border border-[#DCD4C0]/85 overflow-hidden shadow-[0_14px_36px_-22px_rgba(28,25,23,0.12)]"
         >
           {/* Top Editorial Accent Bar */}
-          <div className="bg-[#243B8A] text-[#FFFDF7] px-5 sm:px-8 lg:px-10 py-3.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] sm:text-[11px] font-mono">
+          <div className="bg-[#172C68] text-[#FFFDF7] px-5 sm:px-8 lg:px-10 py-3.5 flex flex-wrap items-center justify-between gap-2 text-[10.5px] sm:text-[11px] font-mono">
             <span className="uppercase tracking-[0.16em] text-[#FFD966] font-bold">
               Chapter III · Founder &amp; Editorial Leadership
             </span>
             <span className="uppercase tracking-[0.14em] text-[#FFFDF7]/85">
               AKATH PRAKASHAN · NANDED
             </span>
+          </div>
+
+          {/* Authentic Indian Halftone Banyan Roots Plate — Symbolizing Deep Literary Roots & Imprint Stewardship */}
+          <div className="border-b border-[#E4DCCB]">
+            <HalftonePrintCardImage
+              scene="banyan-roots"
+              aspectClass="aspect-[21/8] sm:aspect-[26/8]"
+              className="rounded-none"
+              objectPosition="center 52%"
+            />
           </div>
 
           <div className="p-5 sm:p-8 lg:p-10 space-y-8 min-w-0">
@@ -834,7 +867,7 @@ export const AboutAkathView: React.FC<AboutAkathViewProps> = ({
                   </div>
 
                   {/* Publisher's Editorial Note Pull-Quote */}
-                  <blockquote className="rounded-lg bg-[#FFFDF7] border-l-4 border-[#243B8A] p-3.5 sm:p-4 font-editorial-prose not-italic text-[14.5px] sm:text-[15.5px] text-[#1C1917] font-medium leading-[1.7]">
+                  <blockquote className="rounded-lg bg-[#FFFDF7] border border-[#E4DCCB] p-3.5 sm:p-4 font-editorial-prose not-italic text-[14.5px] sm:text-[15.5px] text-[#1C1917] font-medium leading-[1.7]">
                     “Every manuscript deserves patient reading, thoughtful editorial dialogue, and enduring print craftsmanship before it reaches a reader’s hands.”
                   </blockquote>
 
@@ -1148,20 +1181,23 @@ export const SubmitManuscriptView: React.FC<SubmitManuscriptViewProps> = ({
   };
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen py-12 lg:py-16">
+    <div className="bg-[#FBF7EE] text-[#181A20] min-h-screen pb-14 lg:pb-20">
+      <HalftoneMastheadShell scene="golden-fort-sun" className="mb-10">
+        <div className="max-w-[820px] mx-auto px-4 sm:px-6 py-10 lg:py-14 space-y-2.5">
+          <div className="text-[12px] font-mono uppercase tracking-[0.16em] font-semibold text-[#8C3D2B]">
+            <span>{lang === 'mr' ? 'लेखक संपादकीय कक्ष' : 'Author Editorial Desk'}</span>
+          </div>
+          <h1 className="type-page-heading text-[#181A20]">{t.manuscript.title}</h1>
+          <p className="prose-marathi text-[#3C3833] max-w-[58ch]">{t.manuscript.subtitle}</p>
+        </div>
+      </HalftoneMastheadShell>
+
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35 }}
         className="max-w-[820px] mx-auto px-4 sm:px-6"
       >
-        <div className="mb-8 space-y-2">
-          <div className="text-[13px] font-semibold text-[#243B8A]">
-            <span>{t.manuscript.title}</span>
-          </div>
-          <h1 className="type-page-heading text-[#252832]">{t.manuscript.title}</h1>
-          <p className="prose-marathi text-[#5A5F72]">{t.manuscript.subtitle}</p>
-        </div>
 
         {/* Live Manuscript Reference Tracker (AK-MS-...) */}
         <div
@@ -1948,36 +1984,41 @@ export const ContactView: React.FC<ContactViewProps> = ({
   return (
     <div
       data-testid="contact-editorial-view"
-      className="bg-[#F5EBDD] text-[#252832] min-h-screen py-10 sm:py-14 lg:py-16"
+      className="akath-halftone-paper text-[#181A20] min-h-screen pb-14 lg:pb-16"
     >
-      <div className="max-w-[760px] mx-auto px-4 sm:px-6 space-y-8">
-        {/* Editorial Room Headline (Static — Zero Animation) */}
-        <header className="space-y-3">
-          <p className="font-mono text-[11.5px] tracking-[0.16em] uppercase font-bold text-[#243B8A]">
-            {lang === 'mr'
-              ? 'अकथ प्रकाशन · संपादकीय कक्ष'
-              : 'AKATH PRAKASHAN · THE EDITORIAL ROOM'}
-          </p>
-          <h1 className="font-serif text-[30px] sm:text-[38px] font-bold leading-[1.15] tracking-[-0.02em] text-[#252832]">
-            {lang === 'mr'
-              ? 'प्रत्येक पुस्तकाची सुरुवात एका संवादातून होते.'
-              : 'Every book begins with a conversation.'}
-          </h1>
-          <p className="text-[15.5px] sm:text-[16.5px] leading-[1.65] text-[#4E4A42] max-w-[60ch]">
-            {lang === 'mr'
-              ? 'तुमच्याकडे हस्तलिखित आहे, एखादा प्रश्न आहे, कल्पना आहे किंवा एखाद्या पुस्तकाबद्दल बोलायचे आहे? आमचा संपादकीय कक्ष खुला आहे.'
-              : 'Have a manuscript, a question, an idea or simply a book you would like to talk about? Our editorial room is open.'}
-          </p>
-        </header>
+      {/* Kerala Lagoon Dusk Indian Halftone Masthead */}
+      <HalftoneMastheadShell scene="kerala-lagoon">
+        <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-10 sm:py-12">
+          <header className="space-y-3">
+            <p className="font-mono text-[11.5px] tracking-[0.16em] uppercase font-bold text-[#8C3D2B]">
+              {lang === 'mr'
+                ? 'अकथ प्रकाशन · संपादकीय कक्ष'
+                : 'AKATH PRAKASHAN · THE EDITORIAL ROOM'}
+            </p>
+            <h1 className="font-serif text-[30px] sm:text-[38px] font-bold leading-[1.15] tracking-[-0.02em] text-[#181A20]">
+              {lang === 'mr'
+                ? 'प्रत्येक पुस्तकाची सुरुवात एका संवादातून होते.'
+                : 'Every book begins with a conversation.'}
+            </h1>
+            <p className="text-[15.5px] sm:text-[16.5px] leading-[1.65] text-[#3E3A35] max-w-[60ch]">
+              {lang === 'mr'
+                ? 'तुमच्याकडे हस्तलिखित आहे, एखादा प्रश्न आहे, कल्पना आहे किंवा एखाद्या पुस्तकाबद्दल बोलायचे आहे? आमचा संपादकीय कक्ष खुला आहे.'
+                : 'Have a manuscript, a question, an idea or simply a book you would like to talk about? Our editorial room is open.'}
+            </p>
+          </header>
+        </div>
+      </HalftoneMastheadShell>
+
+      <div className="max-w-[760px] mx-auto px-4 sm:px-6 pt-8 sm:pt-10 space-y-8">
 
         {/* Editorial Room Correspondence Form (Static — Zero Animation) */}
         <form
           onSubmit={handleSubmit}
           noValidate
           data-testid="contact-form-folio"
-          className="bg-[#FFFDF7] rounded-2xl border-2 border-[#302C25] p-6 sm:p-9 space-y-6 shadow-[6px_6px_0px_#302C25]"
+          className="bg-[#FFFFFF] rounded-2xl border border-[#E4DCCB] p-6 sm:p-9 space-y-6 shadow-[0_18px_40px_-28px_rgba(20,21,25,0.14)]"
         >
-          <div className="pb-4 border-b-2 border-dashed border-[#D8CEB8] flex flex-wrap items-center justify-between gap-2">
+          <div className="pb-4 border-b border-[#E4DCCB] flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#243B8A] font-semibold">
                 {lang === 'mr'

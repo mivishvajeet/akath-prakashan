@@ -12,6 +12,7 @@ import { BookCoverArt } from '../components/BookCoverArt';
 import { resolvePublicAssetUrl } from '../utils/githubPagesAdapter';
 import { BookCard } from '../components/BookCard';
 import { AnimatedTortoiseEmblem } from '../components/SarvamIllustrations';
+import { HalftoneMastheadShell } from '../components/IndianHalftoneArt';
 import { useLanguage } from '../i18n/translations';
 import { authFetch } from '../utils/authSession';
 import { EditorialSelectDropdown } from './PublishingHouseViews';
@@ -121,37 +122,37 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
   };
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen">
-      {/* Page Header */}
-      <section className="bg-white border-b border-[#E6E1D6] sarvam-aura">
+    <div className="bg-[#FBF7EE] text-[#181A20] min-h-screen">
+      {/* Indian Halftone Heritage Tram Masthead */}
+      <HalftoneMastheadShell scene="heritage-tram">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35 }}
           className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14"
         >
-          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#243B8A] mb-1.5">
+          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#8C3D2B] mb-1.5">
             <span className="font-mono">01</span>
             <span aria-hidden="true">·</span>
             <span>{t.catalogue.eyebrow}</span>
           </div>
-          <h1 className="type-page-heading text-[#252832]">{t.catalogue.title}</h1>
-          <p className="mt-2.5 prose-marathi text-[#525665] max-w-[62ch]">
+          <h1 className="type-page-heading text-[#181A20]">{t.catalogue.title}</h1>
+          <p className="mt-2.5 prose-marathi text-[#3C3833] max-w-[62ch]">
             {t.catalogue.subtitle}
           </p>
 
           {/* Architectural Filter Toolbar (Mobile & Tablet Responsive) */}
-          <div className="mt-8 bg-[#FFFDF7] rounded-2xl border border-[#E6E1D6] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 sm:gap-4 items-center">
+          <div className="mt-8 bg-[#FFFDF9]/96 rounded-2xl border border-[#E3DAC6] p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 sm:gap-4 items-center shadow-[0_12px_28px_-18px_rgba(24,26,32,0.14)]">
             {/* Search Input */}
             <div className="sm:col-span-2 lg:col-span-7 relative">
-              <Search className="w-4 h-4 text-[#243B8A] absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#1E357A] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="search"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t.catalogue.searchPlaceholder}
                 aria-label={t.catalogue.searchPlaceholder}
-                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#E6E1D6] text-[15px] text-[#252832] focus:border-[#243B8A] focus:outline-none"
+                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl bg-white border border-[#E3DAC6] text-[15px] text-[#181A20] focus:border-[#1E357A] focus:outline-none"
               />
             </div>
 
@@ -174,12 +175,12 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
 
             {/* In-stock Toggle */}
             <div className="sm:col-span-1 lg:col-span-2 flex items-center justify-start lg:justify-end pt-1 lg:pt-0">
-              <label className="inline-flex items-center gap-2 text-[14px] font-medium text-[#252832] cursor-pointer select-none whitespace-nowrap">
+              <label className="inline-flex items-center gap-2 text-[14px] font-medium text-[#181A20] cursor-pointer select-none whitespace-nowrap">
                 <input
                   type="checkbox"
                   checked={inStockOnly}
                   onChange={(e) => setInStockOnly(e.target.checked)}
-                  className="w-4 h-4 rounded accent-[#243B8A]"
+                  className="w-4 h-4 rounded accent-[#1E357A]"
                 />
                 <span>{t.catalogue.inStockOnly}</span>
               </label>
@@ -187,14 +188,14 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
           </div>
 
           {/* Single Clean Category Filter Bar */}
-          <div className="mt-4 inline-flex items-center gap-1 p-1 rounded-xl bg-[#F7F3E8] border border-[#E6E1D6] overflow-x-auto max-w-full">
+          <div className="mt-4 inline-flex items-center gap-1 p-1 rounded-xl bg-[#FFFDF9]/95 border border-[#E3DAC6] overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setSelectedCategory('all')}
-              className={`relative px-3.5 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              className={`relative px-3.5 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 selectedCategory === 'all'
-                  ? 'text-[#252832]'
-                  : 'text-[#525665] hover:text-[#243B8A]'
+                  ? 'text-[#181A20]'
+                  : 'text-[#4E4B45] hover:text-[#1E357A]'
               }`}
             >
               {selectedCategory === 'all' && (
@@ -211,10 +212,10 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
                 key={slug}
                 type="button"
                 onClick={() => setSelectedCategory(slug)}
-                className={`relative px-3.5 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                className={`relative px-3.5 py-1.5 rounded-lg text-[13px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   selectedCategory === slug
-                    ? 'text-[#252832]'
-                    : 'text-[#525665] hover:text-[#243B8A]'
+                    ? 'text-[#181A20]'
+                    : 'text-[#4E4B45] hover:text-[#1E357A]'
                 }`}
               >
                 {selectedCategory === slug && (
@@ -229,7 +230,7 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
             ))}
           </div>
         </motion.div>
-      </section>
+      </HalftoneMastheadShell>
 
       {/* Books Grid */}
       <section className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10">
@@ -547,24 +548,24 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
   );
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen">
-      {/* Breadcrumb Navigation */}
-      <div className="bg-white border-b border-[#E6E1D6]">
-        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-3 text-[13px] sm:text-[14px] text-[#525665]">
+    <div className="akath-halftone-paper text-[#181A20] min-h-screen">
+      {/* Indian Halftone Sandstone Horizon Breadcrumb Strip */}
+      <HalftoneMastheadShell scene="sandstone-horizon" className="border-b border-[#E3DAC6]">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex items-center justify-between gap-3 text-[13px] sm:text-[14px] text-[#4E4B45]">
           <button
             type="button"
             onClick={() => onNavigate('/books')}
-            className="inline-flex items-center gap-1.5 sm:gap-2 hover:text-[#243B8A] font-medium transition-colors shrink-0 min-h-[36px] cursor-pointer"
+            className="inline-flex items-center gap-1.5 sm:gap-2 hover:text-[#1E357A] font-semibold transition-colors shrink-0 min-h-[36px] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4 shrink-0" />
             <span>{t.nav.books}</span>
           </button>
           <span className="truncate min-w-0 text-right">
             {book.category} ·{' '}
-            <strong className="text-[#252832]">{book.title}</strong>
+            <strong className="text-[#181A20]">{book.title}</strong>
           </span>
         </div>
-      </div>
+      </HalftoneMastheadShell>
 
       {/* Main Book Monograph Layout */}
       <section className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14">
@@ -576,9 +577,9 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
             transition={{ duration: 0.35 }}
             className="lg:col-span-5"
           >
-            <div className="bg-white rounded-3xl border border-[#E6E1D6] p-6 sm:p-8 flex flex-col items-center space-y-5">
+            <div className="relative bg-[#FFFFFF] rounded-2xl border border-[#E4DCCB] p-6 sm:p-8 flex flex-col items-center space-y-5 shadow-[0_18px_40px_-28px_rgba(20,21,25,0.16)]">
               {selectedGalleryId === '3d-cover' || !activeGalleryItem ? (
-                <div className="w-full max-w-[270px] bg-gradient-to-b from-[#FFD966]/25 via-[#FFFDF7] to-[#F7F3E8] rounded-t-[130px] rounded-b-2xl pt-9 pb-7 px-6 border border-[#E6E1D6] flex justify-center">
+                <div className="w-full max-w-[270px] bg-[#F4EFE4] rounded-2xl py-8 px-6 border border-[#EAE3D5] flex justify-center">
                   <BookCoverArt book={book} author={author} size="lg" />
                 </div>
               ) : (

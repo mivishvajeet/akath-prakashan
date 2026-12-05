@@ -24,14 +24,24 @@
       name="twitter:description"
       content="स्वतंत्र मराठी साहित्य प्रकाशन संस्था, नांदेड — पुस्तके, वाचनकट्टा, पहिलं पान आणि लेखक संवाद."
     />
+    <link rel="dns-prefetch" href="https://fonts.googleapis.com" />
+    <link rel="dns-prefetch" href="https://fonts.gstatic.com" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
       rel="preload"
       as="image"
+      type="image/avif"
+      href="./assets/halftone/hero-archway-960w.avif"
+      imagesrcset="./assets/halftone/hero-archway-480w.avif 480w, ./assets/halftone/hero-archway-960w.avif 960w, ./assets/halftone/hero-archway.avif 1440w"
+      imagesizes="(max-width: 520px) 480px, (max-width: 1024px) 960px, 100vw"
+      fetchpriority="high"
+    />
+    <link
+      rel="preload"
+      as="image"
       href="./assets/aistudio/scholar-juice-cover-640w.avif"
       type="image/avif"
-      fetchpriority="high"
     />
     <link
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Noto+Serif+Devanagari:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
@@ -68,7 +78,7 @@
       }
     </script>
   </head>
-  <body class="bg-[#FBF9F5] text-[#141413] antialiased selection:bg-[#312E81]/15 selection:text-[#141413]">
+  <body class="bg-[#FBF7EE] text-[#1C1917] antialiased selection:bg-[#FFD966] selection:text-[#1C1917]">
     <div id="root"></div>
     <script
       type="module"

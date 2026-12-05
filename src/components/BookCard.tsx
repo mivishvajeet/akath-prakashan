@@ -36,35 +36,32 @@ export const BookCard: React.FC<BookCardProps> = ({
 
   return (
     <motion.article
-      whileHover={{ y: -4 }}
-      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-      className="group bg-white rounded-[24px] border border-[#E6E1D6] p-4 sm:p-5 flex flex-col justify-between transition-all hover:border-[#243B8A]/45 hover:shadow-[0_20px_40px_-15px_rgba(36,59,138,0.12)]"
+      whileHover={{ y: -3 }}
+      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      className="group relative bg-[#FFFFFF] rounded-2xl border border-[#E4DCCB] p-4 sm:p-5 flex flex-col justify-between transition-all hover:border-[#1E357A]/40 hover:shadow-[0_20px_40px_-22px_rgba(20,21,25,0.16)]"
     >
       <div>
-        {/* Top Metadata Row Above Arch Stage */}
-        <div className="flex items-center justify-between gap-2 text-[12px] text-[#525665] mb-3 px-1">
-          <span className="font-semibold text-[#243B8A] truncate">
+        {/* Top Metadata Row */}
+        <div className="flex items-center justify-between gap-2 text-[11px] font-mono uppercase tracking-[0.1em] text-[#6B655D] mb-3 px-0.5">
+          <span className="font-semibold text-[#7D3A2A] truncate">
             {book.category}
           </span>
           <span
             className={`shrink-0 ${
               !isAvailable
-                ? 'text-[#D93829] font-medium'
+                ? 'text-[#B42318] font-medium'
                 : book.stock <= 5
-                ? 'text-[#EF6855] font-semibold'
-                : 'text-[#243B8A] font-medium'
+                ? 'text-[#C84B31] font-semibold'
+                : 'text-[#174D3A] font-medium'
             }`}
           >
             {availabilityLabel}
           </span>
         </div>
 
-        {/* Sarvam Architectural Arch-Dome Pedestal for 3D Book Cover */}
-        <div className="relative bg-gradient-to-b from-[#FFD966]/22 via-[#FFFDF7] to-[#F7F3E8] rounded-t-[92px] rounded-b-2xl pt-7 pb-5 px-4 mb-4 flex items-center justify-center border border-[#E6E1D6] overflow-hidden">
-          {/* Minimal SVG Arch Hairline Frame Inside Pedestal */}
-          <div className="pointer-events-none absolute inset-x-3.5 top-3 bottom-2 rounded-t-[80px] rounded-b-xl border border-[#243B8A]/12" />
-
-          <div className="w-[78%] max-w-[172px] relative z-10">
+        {/* Clean Matte Archival Pedestal for 3D Book Cover */}
+        <div className="relative bg-[#F4EFE4] rounded-xl py-6 px-5 mb-4 flex items-center justify-center border border-[#EAE3D5] overflow-hidden">
+          <div className="w-[74%] max-w-[168px] relative z-10 drop-shadow-[0_14px_22px_rgba(20,21,25,0.2)]">
             <BookCoverArt
               book={book}
               author={author}
@@ -75,13 +72,13 @@ export const BookCard: React.FC<BookCardProps> = ({
         </div>
 
         {/* Book Title & Author */}
-        <div className="px-1">
+        <div className="px-0.5">
           <div className="flex items-start justify-between gap-2">
-            <h3 className="type-book-title text-[#252832] group-hover:text-[#243B8A] transition-colors">
+            <h3 className="type-book-title text-[#141519] group-hover:text-[#1E357A] transition-colors">
               <button
                 type="button"
                 onClick={() => onSelectBook(book.slug)}
-                className="text-left focus:outline-none"
+                className="text-left focus:outline-none cursor-pointer"
               >
                 {book.title}
               </button>
@@ -90,7 +87,7 @@ export const BookCard: React.FC<BookCardProps> = ({
               type="button"
               onClick={() => onSelectBook(book.slug)}
               aria-label={book.title}
-              className="p-1 text-[#525665] group-hover:text-[#243B8A] transition-colors shrink-0"
+              className="p-1 text-[#6B655D] group-hover:text-[#1E357A] transition-colors shrink-0 cursor-pointer"
             >
               <ArrowUpRight className="w-4 h-4" />
             </button>
@@ -102,31 +99,31 @@ export const BookCard: React.FC<BookCardProps> = ({
                 <button
                   type="button"
                   onClick={() => onSelectAuthor(author.slug)}
-                  className="text-[13px] font-medium text-[#525665] hover:text-[#243B8A] transition-colors text-left"
+                  className="text-[13px] font-medium text-[#1E357A] hover:underline transition-colors text-left cursor-pointer"
                 >
                   {lang === 'mr'
                     ? author.name
                     : `${author.name} (${author.transliteratedName})`}
                 </button>
               ) : (
-                <span className="text-[13px] text-[#525665]">{author.name}</span>
+                <span className="text-[13px] text-[#6B655D]">{author.name}</span>
               )}
             </div>
           )}
 
-          <p className="mt-2 text-[13.5px] text-[#525665] line-clamp-2 leading-[1.6]">
+          <p className="mt-2 text-[13.5px] text-[#4A463F] line-clamp-2 leading-[1.6]">
             {book.description}
           </p>
         </div>
       </div>
 
       {/* Bottom Dock Bar inside Card */}
-      <div className="mt-4 pt-3.5 border-t border-[#E6E1D6] flex items-center justify-between gap-2 px-1">
+      <div className="mt-4 pt-3.5 border-t border-[#EAE3D5] flex items-center justify-between gap-2 px-0.5">
         <div>
-          <span className="text-[19px] font-bold text-[#252832] tabular-nums">
+          <span className="text-[18.5px] font-bold text-[#141519] tabular-nums">
             ₹{book.price}
           </span>
-          <span className="block text-[11px] text-[#525665] truncate max-w-[105px]">
+          <span className="block text-[11px] text-[#6B655D] truncate max-w-[105px]">
             {book.format.split('(')[0]}
           </span>
         </div>
@@ -136,11 +133,11 @@ export const BookCard: React.FC<BookCardProps> = ({
             <button
               type="button"
               onClick={() => onOpenExcerpt(book.firstPageExcerptId!)}
-              className="p-2.5 rounded-xl text-[13px] font-medium text-[#252832] hover:text-[#243B8A] hover:bg-[#FFD966]/25 border border-[#E6E1D6] bg-[#FFFDF7] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+              className="p-2.5 rounded-xl text-[13px] font-medium text-[#141519] hover:text-[#1E357A] hover:bg-[#F4EFE4] border border-[#E4DCCB] bg-[#FAF7F0] transition-colors inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               title={t.book.readExcerpt}
               aria-label={`${t.book.readExcerpt} — ${book.title}`}
             >
-              <BookOpen className="w-4 h-4 text-[#243B8A]" />
+              <BookOpen className="w-4 h-4 text-[#1E357A]" />
             </button>
           )}
 
@@ -148,12 +145,12 @@ export const BookCard: React.FC<BookCardProps> = ({
             type="button"
             disabled={!isAvailable}
             onClick={() => onAddToCart(book.id)}
-            className={`px-4 py-2.5 rounded-xl text-[13px] font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+            className={`px-4 py-2.5 rounded-xl text-[13px] font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
               !isAvailable
-                ? 'bg-[#F7F3E8] text-[#525665]/60 cursor-not-allowed'
+                ? 'bg-[#F4EFE4] text-[#6B655D]/60 cursor-not-allowed'
                 : justAdded
-                ? 'bg-[#243B8A] text-[#FFFDF7]'
-                : 'bg-[#EF6855] hover:bg-[#DE5542] text-[#FFFDF7]'
+                ? 'bg-[#1E357A] text-[#FAF7F0]'
+                : 'bg-[#C84B31] hover:bg-[#A93B24] text-[#FFFDF9]'
             }`}
           >
             {justAdded ? (

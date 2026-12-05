@@ -1,0 +1,23 @@
+// Auto-generated 24x14 ultra-compact WebP blur-up LQIP placeholders (~220 bytes each)
+export const HALFTONE_LQIP: Record<string, string> = {
+  "backwaters-dusk": "data:image/webp;base64,UklGRm4AAABXRUJQVlA4IGIAAAAQBACdASoYAA4APt1apkyopSOiMAgBEBuJQBOmUABoVFRFGVE54/maIAD+cfbjmVTnb/D/yhZAH8Ki5SzmQ5d4MpVzWwpYIE9SjUR6P+6N4Vw62qB5yLE7kwPa39PxvL08AA==",
+  "banyan-roots": "data:image/webp;base64,UklGRmQAAABXRUJQVlA4IFgAAADQAwCdASoYAA4APt1gp00opaOiMAgBEBuJQBOgAqk+Aabm6O+vmNAA/Ua/5sSTcAFop5qTAS0p/ruxBTiE6Iwz85zF7PptcTxfcgrDYMBmXzFO+HczcgAA",
+  "connaught-colonnade": "data:image/webp;base64,UklGRmwAAABXRUJQVlA4IGAAAADwAwCdASoYAA4APt1apkyopSOiMAgBEBuJZQAATAVK1UvNHRDylBnAAP677AxZlKBHTWpyAfVqypDf7fBRvBEivw3evY/QfGdY+hoe5QvJ44uOmAg3IK/0RLkzg7UQAAA=",
+  "courtyard-writer": "data:image/webp;base64,UklGRm4AAABXRUJQVlA4IGIAAABwBACdASoYAA4APt1cpkyopSOiMAgBEBuJbACdMoR3ACWQkeEd6Dh3XD8kAAD+2U8VCr28Prx9Q2fQHZ+poqZP38i2QX97U+U6uQOwg/2omzD7Ip4b/C+iDzNUvyW6L0AAAA==",
+  "deccan-night-footer": "data:image/webp;base64,UklGRlgAAABXRUJQVlA4IEwAAADQAwCdASoYAA4APt1cpkyopSOiMAgBEBuJYwC7ACKlpYnRuYdXRKAA/uxZssZZwLkYfKZC+N+2D/0RA87WBtWymlyTb5WsaBK9AAAA",
+  "golden-fort-sun": "data:image/webp;base64,UklGRnYAAABXRUJQVlA4IGoAAAAQBACdASoYAA4APt1cpkyopSOiMAgBEBuJagCdMoADg5R2zh5eXSQqQAD2MEx19oTglu8Zj6vS+HxgBPmibJ+9337lqJKtuPvgot3XkcsPF1Jhf1Zv2at+Hbv5Y6KPzbOtK/vR5GBhAAAA",
+  "heritage-tram": "data:image/webp;base64,UklGRnoAAABXRUJQVlA4IG4AAABQBACdASoYAA4APt1epkyopSOiMAgBEBuJYgCdMoCGAB0xofkyySzjDcsAAP6n968QumpsOo84rW1ZrX3WBLzMn58wWugbWstseh6MgoxtqHpp05LLfzWPrGAH6qgERjH2YmJ05No1PoRgFkAAAA==",
+  "hero-archway": "data:image/webp;base64,UklGRnAAAABXRUJQVlA4IGQAAADwAwCdASoYAA4APt1apkyopSOiMAgBEBuJagCdABdYsvetNQfTE1EcAL/o9Lnas8qVaC8IyxtUMBI1rza+44mt/c/MOaoeC8FdWHe2g20W70adFmSraEbYwjJJv1OA825s6AAA",
+  "himalayan-peaks": "data:image/webp;base64,UklGRmoAAABXRUJQVlA4IF4AAAAQBACdASoYAA4APt1apkyopSOiMAgBEBuJQBOmUABfeJe9wBJrsm0aTAD9p3NJP3OxCOkkXSbz+654T4l3nE7eNa/D+6CRRtPT8XXXbMH16KaqmRWB/pxS3mgwAAAA",
+  "jatayu-hills": "data:image/webp;base64,UklGRmQAAABXRUJQVlA4IFgAAABQBACdASoYAA4APt1gqU2opaQiMAgBEBuJQBOmUABsDr1Fx7mz4yLTSthgAPKZPGa67OmgJxmGfDnUFeiGWeHlqmFn4Qm/Z8/vev98bkd7jfHqPqTDIAAA",
+  "kerala-lagoon": "data:image/webp;base64,UklGRnYAAABXRUJQVlA4IGoAAABQBACdASoYAA4APt1epkyopSOiMAgBEBuJYgCsMoRwBtABbThV7eYEJlYQAP46Ms6rMgn4nb+u2EPUFsqGZhlDX9V0WnHBA9moljnOrmaBVsJeKOJNCT+rmMX2xAIv/2+DeUjPP0PjgAAA",
+  "ladakh-highway": "data:image/webp;base64,UklGRmoAAABXRUJQVlA4IF4AAACwAwCdASoYAA4APt1cpkyopSOiMAgBEBuJZACdMoAC/nbwaQGSzAD3zHUjqfZJAgwGdRt08zQ4c7Lwk7qlhUYYNNFS6mlRLvdlavSppG18En0zkq22ChaUWe+HAAAA",
+  "misty-hills-village": "data:image/webp;base64,UklGRmoAAABXRUJQVlA4IF4AAABwBACdASoYAA4APt1cp0yopSOiMAgBEBuJaACdMoR4GCnGdroVZWgfZ9Z7qAD9m6KxuGpuPzceBNOOuTk5ono9fnRUg1ikoWoFSnnO+aYZJAuaVjT3713GYRfxIAAA",
+  "monsoon-ridge-hut": "data:image/webp;base64,UklGRmwAAABXRUJQVlA4IGAAAACQAwCdASoYAA4APt1apkyopSOiMAgBEBuJaACdLwABSxj0sSwEAP6DHGsDnQbB9mNugIvIH/N+nFqvn4SS7fl3s0CALvkCxLcaCPDLxQ0FoPMXNP4mqeo4F8V/R2gIAAA=",
+  "mountain-river-valley": "data:image/webp;base64,UklGRmwAAABXRUJQVlA4IGAAAACwAwCdASoYAA4APt1gp00opaOiMAgBEBuJYgC06CHcYmBnJasXAAD2NbSisJaLrssP0tlH1E4CJQ2wAjPCgFEyzCxMx34y5qd5OahBS8zcrahqCG3TODMOAgKUAvYkAAA=",
+  "peacock-cream": "data:image/webp;base64,UklGRmAAAABXRUJQVlA4IFQAAACwAwCdASoYAA4APt1ap0yopSOiMAgBEBuJZACdACF55K9d1rH4wAD2PuNCes2hRJRfKghDYXtNl7pqef97lolp5Nrd8Kuxe6qwqnt15NXzInFeAAA=",
+  "ranthambore-tiger": "data:image/webp;base64,UklGRmgAAABXRUJQVlA4IFwAAADwAwCdASoYAA4APt1cp00opSOiMAgBEBuJZgCdAB6HngXMKZEoArEAAP7Zfv0qpAHk6rHoWq8WZkzKVOeIa2b5F04nIOPiXFW17TJskyDF2MwjhE52y48lOwAAAA==",
+  "sahyadri-twilight": "data:image/webp;base64,UklGRlgAAABXRUJQVlA4IEwAAADQAwCdASoYAA4APt1cpkyopSOiMAgBEBuJZQAAW9b+NQ6WxpLJL6AA/ukDEHxK4huJk3TGU3jEtWD0RWXzet+T8JZVdEqe+XdTAAAA",
+  "sandstone-horizon": "data:image/webp;base64,UklGRmoAAABXRUJQVlA4IF4AAADQAwCdASoYAA4APt1cpkyopSOiMAgBEBuJZgCdMoRwAA/BxnAd8BAA/uZflzauWm5jX1paSj5dJnVJ0XKCErhy+kj/9+RsC/z1znvnduJwYYaw5cqLO4OMbaAEEAAA",
+  "spiti-valley-pass": "data:image/webp;base64,UklGRmoAAABXRUJQVlA4IF4AAADQAwCdASoYAA4APt1kqU2opaQiMAgBEBuJZACdMoADS6POTc7NOcAA/qJLH6rM7qpmie5F2CVvD9HMaz8dGx5y722E60RPZ3vQ0VBkZcIzGjMyvv9c18heVYziwAAA",
+};

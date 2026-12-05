@@ -11,6 +11,7 @@ import {
   ChevronDown,
 } from 'lucide-react';
 import { StorybookFooterLandscape } from './StorybookFooterLandscape';
+import { HalftoneBackdropPlate } from './IndianHalftoneArt';
 import { PUBLISHER_IDENTITY } from '../data/seedData';
 
 interface FooterProps {
@@ -178,7 +179,7 @@ export const Footer: React.FC<FooterProps> = React.memo(({
           : 'The Last Page — Akath Prakashan Editorial Footer & Colophon'
       }
       data-testid="the-last-page-footer"
-      className="last-page-footer relative text-[#F5EBDD] overflow-hidden mt-14 sm:mt-20 border-t border-[#E8BC69]/30 akath-footer-offscreen"
+      className="last-page-footer relative text-[#F5EBDD] overflow-hidden mt-0 border-t border-[#E8BC69]/35 akath-footer-offscreen"
       style={{
         contain: 'layout style',
         background:
@@ -188,10 +189,28 @@ export const Footer: React.FC<FooterProps> = React.memo(({
       {/* Subtle Top Literary Gold-Leaf Hairline */}
       <div
         aria-hidden="true"
-        className="h-[2px] w-full"
+        className="relative z-10 h-[2px] w-full"
         style={{
           background:
             'linear-gradient(90deg, #0C152C 0%, #E8BC69 50%, #0C152C 100%)',
+        }}
+      />
+
+      {/* =====================================================================
+          NOCTURNAL INDIAN HALFTONE BANYAN & SAHYADRI SKY PLATE + TWILIGHT VEIL
+          ===================================================================== */}
+      <HalftoneBackdropPlate
+        scene="deccan-night-footer"
+        opacityClass="opacity-[0.52]"
+        objectPosition="center bottom"
+        className="z-0"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(10, 18, 40, 0.84) 0%, rgba(15, 27, 58, 0.56) 44%, rgba(19, 34, 71, 0.42) 74%, rgba(30, 44, 46, 0.78) 100%)',
         }}
       />
 
@@ -282,16 +301,13 @@ export const Footer: React.FC<FooterProps> = React.memo(({
           ===================================================================== */}
       <div className="relative z-20 max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 pt-7 sm:pt-12 pb-2 sm:pb-4">
         {/* ROW 1: UNIFIED AKATH LITERARY NEWSLETTER & 4-COLUMN DIRECTORY */}
-        <div className="rounded-xl bg-[#0F1B3A]/96 border border-[#E8BC69]/25 p-5 sm:p-8 lg:p-9 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-10 shadow-[0_18px_42px_-20px_rgba(6,11,26,0.65)]">
+        <div className="rounded-xl bg-[#0C1633]/92 border border-[#E8BC69]/30 p-5 sm:p-8 lg:p-9 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 lg:gap-10 shadow-[0_22px_48px_-20px_rgba(6,11,26,0.75)]">
           {/* Left 5 Columns: Akath Literary Newsletter */}
           <div className="lg:col-span-5 lg:border-r lg:border-[#E8BC69]/20 lg:pr-8 flex flex-col justify-between space-y-4">
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-[11px] font-mono font-bold uppercase tracking-[0.18em] text-[#FFD966]">
-                  {t.home.newsletterTitle}
-                </p>
-                <span className="inline-block w-2 h-2 rounded-full bg-[#E8BC69]" />
-              </div>
+              <p className="text-[11px] font-mono font-bold uppercase tracking-[0.18em] text-[#FFD966]">
+                {t.home.newsletterTitle}
+              </p>
 
               <p className="font-serif not-italic text-[16px] sm:text-[17.5px] text-[#F5EBDD] font-semibold leading-[1.52]">
                 “

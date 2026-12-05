@@ -260,9 +260,27 @@ export const RotatingBookOrbitStage: React.FC<RotatingBookOrbitStageProps> = ({
 }) => {
   const [isAutoRotating, setIsAutoRotating] = useState(true);
   const [isHovered, setIsHovered] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  const stageRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isAutoRotating || isHovered || books.length <= 1) return;
+    const node = stageRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setIsVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsVisible(entries.some((e) => e.isIntersecting));
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isAutoRotating || isHovered || !isVisible || books.length <= 1) return;
     if (
       typeof window !== 'undefined' &&
       window.matchMedia &&
@@ -274,7 +292,7 @@ export const RotatingBookOrbitStage: React.FC<RotatingBookOrbitStageProps> = ({
       onChangeIndex((activeIndex + 1) % books.length);
     }, 4400);
     return () => window.clearInterval(timer);
-  }, [activeIndex, books.length, isAutoRotating, isHovered, onChangeIndex]);
+  }, [activeIndex, books.length, isAutoRotating, isHovered, isVisible, onChangeIndex]);
 
   if (books.length === 0) return null;
 
@@ -285,10 +303,11 @@ export const RotatingBookOrbitStage: React.FC<RotatingBookOrbitStageProps> = ({
 
   return (
     <div
+      ref={stageRef}
       data-testid="home-rotating-books-stage"
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className="relative w-full py-2 sm:py-3 overflow-hidden"
+      className="relative w-full py-3 sm:py-4 overflow-hidden"
     >
       {/* Orbital Rings Halo Behind Rotating Cards */}
       <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-[380px] h-[380px] sm:w-[540px] sm:h-[540px] lg:w-[660px] lg:h-[660px] opacity-90">
@@ -360,7 +379,7 @@ export const RotatingBookOrbitStage: React.FC<RotatingBookOrbitStageProps> = ({
       </div>
 
       {/* 3D Orbital Cards Track (Desktop & Tablet md+) */}
-      <div className="akath-3d-perspective relative z-10 h-[275px] sm:h-[315px] flex items-center justify-center">
+      <div className="akath-3d-perspective relative z-10 h-[318px] sm:h-[364px] flex items-center justify-center">
         {books.map((book, idx) => {
           const total = books.length;
           let rel = idx - activeIndex;

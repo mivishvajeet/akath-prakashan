@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -11,7 +11,8 @@ import {
   Library,
   ChevronLeft,
   ChevronRight,
-  Sparkles,
+  Pause,
+  Play,
 } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
@@ -22,12 +23,7 @@ import {
 } from '../types/publishing';
 import { BookCoverArt } from '../components/BookCoverArt';
 import { AnimatedTortoiseEmblem } from '../components/SarvamIllustrations';
-import {
-  HeroPublicationWatermark,
-  AuthorsLandscapeBackdrop,
-  AboutLandscapeBackdrop,
-  HeroInteractiveBookPlinth,
-} from '../components/HeroInteractiveShowcase';
+import { HeroInteractiveBookPlinth } from '../components/HeroInteractiveShowcase';
 import {
   CapabilitySpecimenPlate,
   JourneyStageGlyph,
@@ -36,6 +32,10 @@ import {
   RotatingBookOrbitStage,
   AuthorStudioExperience,
 } from '../components/AtmosphericOrbitBackdrop';
+import {
+  HalftoneBackdropPlate,
+  HalftonePrintCardImage,
+} from '../components/IndianHalftoneArt';
 import { useLanguage } from '../i18n/translations';
 
 interface HomeViewProps {
@@ -177,9 +177,11 @@ const PUBLISHING_JOURNEY_STAGES = [
   },
 ];
 
-export const HomeView: React.FC<HomeViewProps> = ({
+export const HomeView: React.FC<HomeViewProps> = React.memo(({
   books,
   authors,
+  articles,
+  excerpts,
   onNavigate,
   onAddToCart,
   recentlyAddedBookId,
@@ -192,19 +194,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
     hidden: {},
     visible: {
       transition: {
-        staggerChildren: prefersReducedMotion ? 0 : 0.11,
-        delayChildren: prefersReducedMotion ? 0 : 0.04,
+        staggerChildren: prefersReducedMotion ? 0 : 0.09,
+        delayChildren: prefersReducedMotion ? 0 : 0.03,
       },
     },
   };
 
   const heroRevealItem = {
-    hidden: prefersReducedMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 18 },
+    hidden: prefersReducedMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 14 },
     visible: {
       opacity: 1,
       y: 0,
       transition: {
-        duration: prefersReducedMotion ? 0 : 0.65,
+        duration: prefersReducedMotion ? 0 : 0.55,
         ease: [0.22, 1, 0.36, 1] as const,
       },
     },
@@ -218,7 +220,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       opacity: 1,
       scaleX: 1,
       transition: {
-        duration: prefersReducedMotion ? 0 : 0.55,
+        duration: prefersReducedMotion ? 0 : 0.45,
         ease: [0.22, 1, 0.36, 1] as const,
       },
     },
@@ -231,9 +233,42 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [activeBookRailIndex, setActiveBookRailIndex] = useState<number>(0);
   const [activeCapabilityIdx, setActiveCapabilityIdx] = useState<number>(0);
   const [activeJourneyIdx, setActiveJourneyIdx] = useState<number>(0);
+  const [isJourneyAuto, setIsJourneyAuto] = useState<boolean>(true);
+  const [isJourneyHovered, setIsJourneyHovered] = useState<boolean>(false);
+  const [isJourneyVisible, setIsJourneyVisible] = useState<boolean>(false);
 
   const catalogRailRef = useRef<HTMLDivElement | null>(null);
   const catalogScrollRafRef = useRef<number | null>(null);
+  const journeySectionRef = useRef<HTMLElement | null>(null);
+
+  // Pause How We Publish auto-progression when scrolled out of viewport
+  useEffect(() => {
+    const node = journeySectionRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setIsJourneyVisible(entries.some((e) => e.isIntersecting));
+      },
+      { threshold: 0.15 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (
+      !isJourneyAuto ||
+      isJourneyHovered ||
+      !isJourneyVisible ||
+      prefersReducedMotion
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setActiveJourneyIdx((prev) => (prev + 1) % PUBLISHING_JOURNEY_STAGES.length);
+    }, 3800);
+    return () => window.clearInterval(timer);
+  }, [isJourneyAuto, isJourneyHovered, isJourneyVisible, prefersReducedMotion]);
 
   const handleCatalogRailScroll = () => {
     if (catalogScrollRafRef.current !== null) return;
@@ -291,66 +326,112 @@ export const HomeView: React.FC<HomeViewProps> = ({
     : undefined;
 
   const secondaryBooks = books.filter((b) => b.id !== activeHeroBook?.id);
+  const featuredExcerpt = excerpts[0];
+  const featuredArticle = articles[0];
 
   return (
     <div
       style={{
-        backgroundColor: '#FAF9FF',
+        backgroundColor: '#FBF7EE',
         overflowX: 'clip',
       }}
       className="relative text-[#1C1917] w-full max-w-[100vw] overflow-x-hidden"
     >
       {/* =====================================================================
-          1. HERO — GODAVARI RIVERFRONT DUSK LANDSCAPE & FEATURED EDITION PLINTH
+          1. HERO — UNBOXED EDITORIAL TYPOGRAPHY IN OPEN SANDSTONE ARCHWAY SKY
           ===================================================================== */}
       <section
         data-testid="home-publishing-hero"
-        className="akath-io-section is-visible relative z-10 w-full overflow-hidden border-b border-[#E5DEC9]/75 bg-gradient-to-b from-[#FAF8F0] via-[#FAF8F1] to-[#F3F6FC] pb-9 sm:pb-11 lg:pb-12"
+        className="akath-io-section is-visible relative z-10 w-full overflow-hidden border-b border-[#E4DCCB] bg-[#FAF7F0] pb-14 sm:pb-18 lg:pb-22"
       >
-        {/* Dedicated Full-Bleed Luminous Godavari River & Sahyadri Hero Stage (Richly Visible Across All Devices) */}
-        <div className="relative w-full min-h-[500px] sm:min-h-[560px] lg:min-h-[610px] xl:min-h-[640px] flex flex-col justify-start pt-7 sm:pt-11 lg:pt-12 pb-36 sm:pb-36 lg:pb-40">
-          <HeroPublicationWatermark />
+        {/* Full-Bleed 2K Indian Halftone Print (Sandstone Archway & Chhatri) with Seamless Daylight Reading Sanctuary */}
+        <div className="relative w-full min-h-[560px] sm:min-h-[630px] lg:min-h-[700px] flex flex-col justify-start pt-12 sm:pt-16 lg:pt-20 pb-36 sm:pb-44 lg:pb-52 overflow-hidden">
+          <HalftoneBackdropPlate
+            scene="hero-archway"
+            priority={true}
+            isMr={isMr}
+            objectPosition="center bottom"
+          />
+
+          {/* Mobile & Tablet Top Readability Cushion — Crisp Text Over Full-Width Art */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 lg:hidden"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(250,247,240,0.96) 0%, rgba(250,247,240,0.92) 52%, rgba(250,247,240,0.52) 78%, rgba(250,247,240,0.12) 100%)',
+            }}
+          />
+
+          {/* Desktop Seamless Radial Daylight Sanctuary Behind Centered Typography — Keeps Left Archway & Right Chhatri 100% Crisp */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none hidden lg:block absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 56% 74% at 50% 38%, rgba(250,247,240,0.97) 0%, rgba(250,247,240,0.93) 48%, rgba(250,247,240,0.58) 74%, rgba(250,247,240,0) 100%)',
+            }}
+          />
+
+          {/* Minimal Bottom Horizon Seam Feather into Archival Paper Canvas */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-20 sm:h-24"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(250,247,240,0) 0%, rgba(250,247,240,0.84) 70%, #FAF7F0 100%)',
+            }}
+          />
 
           <div className="w-full max-w-[1120px] mx-auto px-4 sm:px-8 lg:px-12 relative z-10 min-w-0">
-            {/* Center-Aligned Poised Literary Statement with Staggered Editorial Reveal */}
+            {/* High-Contrast Unboxed Literary Frontispiece */}
             <motion.div
               data-testid="home-hero-identity-column"
               variants={heroRevealContainer}
               initial="hidden"
               animate="visible"
-              className="w-full max-w-2xl lg:max-w-[660px] mx-auto flex flex-col items-center text-center space-y-3.5 sm:space-y-4.5"
+              className="w-full max-w-[650px] mx-auto flex flex-col items-center text-center space-y-4 sm:space-y-5"
             >
+              <motion.p
+                variants={heroRevealItem}
+                className="text-[11px] font-mono font-semibold uppercase tracking-[0.22em] text-[#7D3A2A]"
+              >
+                {isMr
+                  ? 'अकथ प्रकाशन · स्वतंत्र मराठी साहित्य'
+                  : 'Akath Prakashan · Marathi Literary House'}
+              </motion.p>
+
               <h1
                 data-testid="home-hero-main-headline"
-                className="w-full font-serif not-italic text-[#1C1917] tracking-[-0.025em] text-center [text-wrap:balance] [text-shadow:0_1px_12px_rgba(253,248,236,0.9)]"
+                className="w-full font-serif not-italic text-[#0F1117] text-center [text-wrap:balance]"
               >
                 <motion.span
                   variants={heroRevealItem}
-                  className="block font-normal text-[clamp(1.85rem,6.4vw,2.75rem)] sm:text-[clamp(2.45rem,4.4vw,3.3rem)] lg:text-[clamp(2.8rem,3.5vw,3.6rem)] leading-[1.2] text-[#242220]"
+                  className="block font-semibold text-[clamp(2rem,6.4vw,2.9rem)] sm:text-[clamp(2.6rem,4.5vw,3.5rem)] lg:text-[clamp(3rem,3.8vw,3.85rem)] leading-[1.14] text-[#0F1117]"
                 >
                   {isMr ? 'शब्दांना पुस्तकाचं रूप देणारी' : 'Every story deserves'}{' '}
                 </motion.span>
                 <motion.span
                   variants={heroRevealItem}
-                  className="block mt-1 font-semibold text-[clamp(2.15rem,7.8vw,3.25rem)] sm:text-[clamp(2.9rem,5.2vw,3.9rem)] lg:text-[clamp(3.3rem,4.1vw,4.3rem)] leading-[1.12] text-[#1E357E]"
+                  className="block mt-1 font-bold text-[clamp(2.3rem,7.8vw,3.4rem)] sm:text-[clamp(3rem,5.3vw,4.1rem)] lg:text-[clamp(3.45rem,4.3vw,4.45rem)] leading-[1.08] text-[#172C68]"
                 >
                   {isMr ? 'प्रकाशन संस्था.' : 'a place on the shelf.'}
                 </motion.span>
               </h1>
 
-              {/* Quiet Minimal Gold Hairline */}
+              {/* Restrained 1px Architectural Hairline */}
               <motion.div
                 variants={heroHairlineItem}
                 aria-hidden="true"
                 className="pt-0.5 origin-center"
               >
-                <span className="block w-14 h-px bg-[#C89D54]/80 mx-auto" />
+                <span className="block w-14 h-px bg-[#B8924C]" />
               </motion.div>
 
               <motion.p
                 variants={heroRevealItem}
                 data-testid="home-hero-supporting-line"
-                className="max-w-[42ch] mx-auto text-center text-[17px] sm:text-[19.5px] lg:text-[21.5px] font-serif not-italic font-medium text-[#1E357E] leading-[1.45]"
+                className="max-w-[44ch] mx-auto text-center text-[17px] sm:text-[19.5px] lg:text-[21px] font-serif not-italic font-semibold text-[#172C68] leading-[1.42]"
               >
                 {isMr
                   ? 'नवे स्वर शोधतो. कथांना आकार देतो. पुस्तके प्रकाशित करतो.'
@@ -359,24 +440,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
               <motion.p
                 variants={heroRevealItem}
-                className="text-[14.5px] sm:text-[16px] lg:text-[17px] font-sans not-italic font-normal text-[#37332F] leading-[1.7] max-w-[50ch] mx-auto text-center"
+                className="text-[14.5px] sm:text-[15.5px] font-sans not-italic font-medium text-[#1F1D1A] leading-[1.72] max-w-[50ch] mx-auto text-center"
               >
                 {isMr
                   ? 'अकथ प्रकाशनमध्ये आम्ही अर्थपूर्ण मराठी लेखनाला जिवंत रूप देतो — मूळ कथा, वैयक्तिक अनुभव आणि विचार वाचनीय, जपण्याजोग्या व इतरांपर्यंत पोहोचणाऱ्या पुस्तकांत घडवण्यासाठी लेखकांसोबत काम करतो.'
                   : 'At Akath Prakashan, we bring meaningful Marathi writing to life — working with authors to turn original stories, personal narratives and ideas into books worth reading, sharing and keeping.'}
               </motion.p>
 
-              {/* Focused Dual Actions */}
+              {/* Refined Dual Actions */}
               <motion.div
                 variants={heroRevealItem}
-                className="w-full flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 sm:gap-3.5 pt-2 max-w-sm sm:max-w-none mx-auto"
+                className="w-full flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-2 max-w-sm sm:max-w-none mx-auto"
               >
                 <button
                   type="button"
                   onClick={() => onNavigate('/books')}
-                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-6 sm:px-7 py-3 rounded-full bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] font-medium text-sm shadow-[0_12px_26px_-10px_rgba(36,59,138,0.5)] transition-all cursor-pointer whitespace-nowrap shrink-0"
+                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-7 py-3 rounded-full bg-[#172C68] hover:bg-[#0F1E4A] text-[#FFFDF7] font-medium text-sm shadow-[0_12px_26px_-10px_rgba(15,17,23,0.45)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <BookOpen className="w-4 h-4 text-[#FFD966]" />
+                  <BookOpen className="w-4 h-4 text-[#E8C56E]" />
                   <span>{isMr ? 'आमची पुस्तके पहा' : 'Explore Our Books'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
@@ -384,9 +465,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onNavigate('/submit-manuscript')}
-                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-6 sm:px-7 py-3 rounded-full bg-[#FFFDF7]/95 hover:bg-[#1C1917] text-[#1C1917] hover:text-[#FFFDF7] border border-[#1C1917]/25 font-medium text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2 px-7 py-3 rounded-full bg-[#FFFFFF]/95 hover:bg-[#141519] text-[#141519] hover:text-[#FFFDF7] border border-[#141519]/25 font-medium text-sm shadow-[0_8px_20px_-12px_rgba(15,17,23,0.2)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Feather className="w-4 h-4 text-[#EF6855]" />
+                  <Feather className="w-4 h-4 text-[#C84B31]" />
                   <span>
                     {isMr ? 'आमच्यासोबत प्रकाशित करा' : 'Publish With Us'}
                   </span>
@@ -396,12 +477,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </div>
 
-        {/* Featured Edition Selector Tabs & Interactive 3D Book Showcase Plinth (Cleanly Below the Godavari Riverfront Stage) */}
-        <div className="w-full max-w-[1120px] mx-auto px-4 sm:px-8 lg:px-12 relative z-20 -mt-6 sm:-mt-8 min-w-0 space-y-5 sm:space-y-6">
-          <div className="w-full min-w-0">
+        {/* Featured Edition Selector Tabs & Interactive 3D Book Showcase Plinth */}
+        <div className="w-full max-w-[1120px] mx-auto px-4 sm:px-8 lg:px-12 relative z-20 pt-4 sm:pt-6 min-w-0 space-y-5 sm:space-y-6">
+          <div className="w-full min-w-0 space-y-2.5">
+            <p className="text-center text-[11px] font-mono uppercase tracking-[0.18em] text-[#5A554C]">
+              {isMr ? 'निवडक प्रकाशित आवृत्त्या' : 'Featured Editions in Print'}
+            </p>
             <div
               data-testid="home-hero-anchors-rail"
-              className="akath-swipe-rail flex flex-nowrap items-center justify-start sm:justify-center gap-x-5 gap-y-2 overflow-x-auto sm:overflow-visible no-scrollbar snap-x snap-mandatory w-full pb-1 sm:pb-0 border-b border-[#E5DEC9]/80 max-w-2xl mx-auto"
+              className="akath-swipe-rail flex flex-nowrap items-center justify-start sm:justify-center gap-x-6 gap-y-2 overflow-x-auto sm:overflow-visible no-scrollbar snap-x snap-mandatory w-full pb-1 sm:pb-0 border-b border-[#E3DAC6] max-w-2xl mx-auto"
             >
               {books.map((book, idx) => {
                 const isSelected = book.id === activeHeroBook?.id;
@@ -414,10 +498,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       setSelectedBookId(book.id);
                       setShowFullSpread(false);
                     }}
-                    className={`snap-start shrink-0 min-h-[38px] pb-2.5 text-xs sm:text-[13px] font-serif transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 border-b-2 -mb-px ${
+                    className={`snap-start shrink-0 min-h-[40px] pb-2.5 text-xs sm:text-[13.5px] font-serif transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 border-b-2 -mb-px ${
                       isSelected
-                        ? 'border-[#243B8A] text-[#243B8A] font-semibold'
-                        : 'border-transparent text-[#57534E] hover:text-[#1C1917]'
+                        ? 'border-[#1E357A] text-[#1E357A] font-semibold'
+                        : 'border-transparent text-[#57534E] hover:text-[#181A20]'
                     }`}
                   >
                     <span className="font-mono text-[10.5px] opacity-70 tabular-nums">
@@ -456,38 +540,58 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
 
       {/* =====================================================================
-          2. WHAT WE DO — UNIFIED 4-STAGE TABBED CRAFT SHOWCASE (COMPACT)
+          2. WHAT WE DO — 2K CONNAUGHT COLONNADE ARCHITECTURAL CRAFT ATELIER
           ===================================================================== */}
       <section
         data-testid="home-what-we-do"
-        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-8 sm:py-11 lg:py-14 border-b border-[#E5DEC9]/65 bg-[#F3F6FC]"
+        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-16 sm:py-22 lg:py-26 border-b border-[#E4DCCB] bg-[#FAF7F0]"
       >
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-8 lg:px-12 space-y-6 sm:space-y-7 min-w-0">
+        {/* Crisp 2K Monochrome Indigo Heritage Colonnade Backdrop (Anchored Cleanly to Prevent Vertical Stretch Blur) */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[440px] sm:h-[520px] lg:h-[600px] overflow-hidden"
+        >
+          <HalftoneBackdropPlate
+            scene="connaught-colonnade"
+            isMr={isMr}
+            objectPosition="center 38%"
+            opacityClass="opacity-[0.34]"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(250,247,240,0.68) 0%, rgba(250,247,240,0.44) 44%, rgba(250,247,240,0.92) 82%, #FAF7F0 100%)',
+            }}
+          />
+        </div>
+
+        <div className="relative z-10 max-w-[1240px] mx-auto px-4 sm:px-8 lg:px-12 space-y-8 sm:space-y-10 min-w-0">
           {/* Center-Aligned Editorial Section Header */}
-          <div className="max-w-3xl mx-auto text-center space-y-2">
-            <div className="flex items-center justify-center gap-3">
-              <p className="text-[11px] sm:text-xs font-mono font-semibold uppercase tracking-[0.18em] text-[#174D3A]">
+          <div className="max-w-2xl mx-auto text-center space-y-3">
+            <div className="flex items-center justify-center gap-3 text-[11px] font-mono font-medium uppercase tracking-[0.2em]">
+              <p className="text-[#7D3A2A]">
                 {isMr ? '०१ · प्रकाशन कार्यकक्षा' : '01 · WHAT WE DO'}
               </p>
-              <span className="md:hidden text-[10px] font-mono font-medium uppercase tracking-[0.14em] text-[#243B8A]">
+              <span className="md:hidden text-[#1E357A]">
                 {isMr ? 'निवडा / स्वाइप करा →' : 'Tap or Swipe →'}
               </span>
             </div>
-            <h2 className="text-2xl sm:text-4xl lg:text-[40px] font-serif not-italic font-medium text-[#1C1917] tracking-tight leading-tight">
+            <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-serif not-italic font-semibold text-[#0F1117] leading-tight">
               From Manuscript to Bookshelf.
             </h2>
-            <p className="text-xs sm:text-[15px] text-[#525665] max-w-xl mx-auto leading-relaxed">
+            <p className="text-sm sm:text-[15.5px] font-medium text-[#2A2723] max-w-xl mx-auto leading-relaxed">
               {isMr
                 ? 'हस्तलिखिताच्या पहिल्या मसुद्यापासून वाचकांच्या हातातील पुस्तकापर्यंत संपूर्ण संपादकीय आणि मुद्रण प्रक्रिया.'
                 : 'Four editorial crafts guiding a writer’s raw manuscript to an enduring finished book in print.'}
             </p>
           </div>
 
-          {/* Unified Horizontal 4-Stage Pill/Tab Selector -> Wide Interactive Landscape Showcase Below */}
-          <div className="space-y-4 sm:space-y-5 min-w-0">
+          {/* Horizontal 4-Stage Selector -> Clean Specimen Showcase Below */}
+          <div className="space-y-5 sm:space-y-6 min-w-0">
             <div
               data-testid="what-we-do-swipe-rail"
-              className="akath-swipe-rail flex md:grid md:grid-cols-2 lg:grid-cols-4 overflow-x-auto md:overflow-visible snap-x snap-mandatory gap-2.5 sm:gap-3.5 w-full max-w-full pb-1.5 md:pb-0"
+              className="akath-swipe-rail flex md:grid md:grid-cols-2 lg:grid-cols-4 overflow-x-auto md:overflow-visible snap-x snap-mandatory gap-3 sm:gap-4 w-full max-w-full pb-1.5 md:pb-0"
             >
               {PUBLISHING_CAPABILITIES.map((item, idx) => {
                 const IconComponent = item.Icon;
@@ -506,47 +610,41 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         setActiveCapabilityIdx(idx);
                       }
                     }}
-                    className={`relative snap-start shrink-0 w-[78vw] max-w-[260px] sm:w-[255px] md:w-full cursor-pointer transition-colors duration-200 rounded-2xl border p-3.5 sm:p-4 flex flex-col justify-between ${
+                    className={`relative snap-start shrink-0 w-[78vw] max-w-[260px] sm:w-[255px] md:w-full cursor-pointer transition-all duration-200 rounded-2xl border p-4 sm:p-5 flex flex-col justify-between overflow-hidden ${
                       isActive
-                        ? 'bg-white border-[#243B8A]/45 shadow-[0_12px_28px_-16px_rgba(36,59,138,0.26)]'
-                        : 'bg-white/95 border-[#DCD4C0]/75 hover:bg-white'
+                        ? 'bg-[#FFFDF9] border-[#1E357A] shadow-[0_14px_30px_-18px_rgba(30,53,122,0.25)]'
+                        : 'bg-[#FFFDF9]/85 border-[#E3DAC6] hover:bg-[#FFFDF9] hover:border-[#1E357A]/40'
                     }`}
                   >
                     {isActive && (
                       <motion.span
                         layoutId="what-we-do-active-bar"
                         aria-hidden="true"
-                        className="absolute inset-x-4 top-0 h-[2.5px] rounded-full bg-gradient-to-r from-[#243B8A] to-[#EF6855]"
+                        className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#1E357A] via-[#D9533C] to-[#E8B84B]"
                       />
                     )}
 
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="flex items-center justify-between gap-2 mb-3">
                       <span
-                        className={`font-mono text-xs font-bold tabular-nums px-2 py-0.5 rounded-full transition-colors ${
-                          isActive
-                            ? 'bg-[#243B8A] text-[#FFFDF7]'
-                            : 'bg-[#FAF6EC] text-[#57534E]'
+                        className={`font-mono text-xs font-bold tabular-nums transition-colors ${
+                          isActive ? 'text-[#1E357A]' : 'text-[#5A554C]'
                         }`}
                       >
                         {item.number}
                       </span>
                       <IconComponent
                         className={`w-4 h-4 shrink-0 transition-colors ${
-                          isActive ? 'text-[#EF6855]' : 'text-[#78716C]'
+                          isActive ? 'text-[#D9533C]' : 'text-[#5A554C]'
                         }`}
                         aria-hidden="true"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <h3
-                        className={`text-[14.5px] sm:text-base font-serif not-italic font-medium leading-snug transition-colors ${
-                          isActive ? 'text-[#243B8A]' : 'text-[#1C1917]'
-                        }`}
-                      >
+                      <h3 className="text-[15.5px] sm:text-[16.5px] font-serif not-italic font-semibold leading-snug text-[#181A20]">
                         {isMr ? item.titleMr : item.titleEn}
                       </h3>
-                      <p className="text-[11px] font-mono uppercase tracking-[0.1em] text-[#174D3A] truncate">
+                      <p className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#5A554C] truncate">
                         {isMr ? item.deliverableMr : item.deliverableEn}
                       </p>
                     </div>
@@ -584,43 +682,53 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
 
       {/* =====================================================================
-          3. HOW WE PUBLISH — DEEP INDIGO INK CONSTELLATION & SMOOTH COLOR SHIFT
+          3. HOW WE PUBLISH — 2K HIMALAYAN MOUNTAIN JOURNEY CHAPTER (NO MANDIR)
           ===================================================================== */}
       <section
+        ref={journeySectionRef}
         data-testid="home-how-we-publish"
-        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-8 sm:py-11 lg:py-14 border-b border-white/10 bg-[#121C45] text-[#FFFDF7]"
+        onMouseEnter={() => setIsJourneyHovered(true)}
+        onMouseLeave={() => setIsJourneyHovered(false)}
+        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-14 sm:py-18 lg:py-24 border-b border-white/10 bg-[#0E1838] text-[#FFFDF7]"
       >
+        {/* 2K Ladakh Winding Highway & Mountain Valley Halftone Artwork — Literal Metaphor for the Publishing Journey */}
+        <HalftoneBackdropPlate
+          scene="ladakh-highway"
+          isMr={isMr}
+          opacityClass="opacity-65"
+        />
+
+        {/* Refined Midnight Indigo Contrast Scrim — High-Legibility White & Gold Typography Over Crisp Peaks */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'radial-gradient(ellipse 68% 58% at 50% 40%, rgba(255, 217, 102, 0.12) 0%, rgba(18, 28, 69, 0) 74%)',
+              'linear-gradient(180deg, rgba(12,21,48,0.84) 0%, rgba(12,21,48,0.56) 46%, rgba(12,21,48,0.88) 100%)',
           }}
         />
 
-        <div className="max-w-[1340px] mx-auto px-4 sm:px-8 lg:px-12 space-y-8 sm:space-y-10 lg:space-y-12 relative z-10 min-w-0">
-          {/* Center-Aligned Lightweight Header */}
-          <div className="max-w-3xl mx-auto text-center space-y-2.5">
+        <div className="max-w-[1320px] mx-auto px-4 sm:px-8 lg:px-12 space-y-10 sm:space-y-12 relative z-10 min-w-0">
+          {/* Center-Aligned Header */}
+          <div className="max-w-3xl mx-auto text-center space-y-3">
             <div className="flex items-center justify-center gap-3">
-              <p className="text-[11px] sm:text-xs font-mono font-semibold uppercase tracking-[0.18em] text-[#FFD966]">
+              <p className="text-[11px] font-mono font-medium uppercase tracking-[0.2em] text-[#E8C56E]">
                 {isMr ? '०२ · प्रकाशन प्रवास' : '02 · HOW WE PUBLISH'}
               </p>
-              <span className="lg:hidden text-[10px] font-mono font-medium uppercase tracking-[0.14em] text-[#FFD966]">
+              <span className="lg:hidden text-[10.5px] font-mono font-medium uppercase tracking-[0.14em] text-[#E8C56E]/90">
                 {isMr ? 'टप्पे निवडा' : 'Tap a Stage'}
               </span>
             </div>
-            <h2 className="text-2xl sm:text-4xl lg:text-[42px] font-serif not-italic font-medium text-[#FFFDF7] tracking-tight leading-tight">
+            <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-serif not-italic font-semibold text-[#FFFDF7] leading-tight">
               An Idea Becomes a Book.
             </h2>
-            <p className="hidden sm:block text-[10.5px] sm:text-xs font-mono uppercase tracking-[0.16em] text-[#FFFDF7]/70">
+            <p className="hidden sm:block text-[11px] font-mono uppercase tracking-[0.18em] text-[#FFFDF7]/70">
               01 DISCOVER → 02 REVIEW → 03 DEVELOP → 04 PRODUCE → 05 PUBLISH
             </p>
           </div>
 
           <div className="relative">
-
-            {/* Desktop Undulating Ink Thread */}
+            {/* Desktop Undulating Gold Ink Thread */}
             <svg
               aria-hidden="true"
               viewBox="0 0 1000 120"
@@ -631,15 +739,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 d="M 0 28 C 110 28, 140 84, 250 84 C 360 84, 390 28, 500 28 C 610 28, 640 84, 750 84 C 860 84, 890 28, 1000 28"
                 fill="none"
                 stroke="#FFD966"
-                strokeOpacity="0.25"
+                strokeOpacity="0.32"
                 strokeWidth="1.6"
-                strokeDasharray="5 5"
+                className="akath-stage-flow-line"
               />
               <path
                 d="M 0 28 C 110 28, 140 84, 250 84 C 360 84, 390 28, 500 28 C 610 28, 640 84, 750 84 C 860 84, 890 28, 1000 28"
                 fill="none"
                 stroke="#FFD966"
-                strokeWidth="2.4"
+                strokeWidth="2.5"
                 strokeLinecap="round"
                 pathLength={100}
                 strokeDasharray="100"
@@ -650,12 +758,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 }
                 style={{
                   transition:
-                    'stroke-dashoffset 380ms cubic-bezier(0.16, 1, 0.3, 1)',
+                    'stroke-dashoffset 420ms cubic-bezier(0.16, 1, 0.3, 1)',
                 }}
               />
             </svg>
 
-            {/* Mobile Vertical List (<md), Tablet 2-Col Editorial Grid (md–lg), & Desktop 5-Col Constellation Wave (lg+) */}
+            {/* Mobile Vertical List (<md), Tablet 2-Col Grid (md–lg), & Desktop 5-Col Constellation Wave (lg+) */}
             <ol
               data-testid="how-we-publish-swipe-rail"
               className="relative z-10 flex flex-col gap-3 md:grid md:grid-cols-2 lg:grid-cols-5 md:gap-4 lg:gap-6 items-stretch lg:items-start w-full max-w-full"
@@ -670,27 +778,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <li
                     key={stage.step}
                     data-testid={`publishing-journey-step-${stage.step}`}
-                    onClick={() => setActiveJourneyIdx(idx)}
+                    onClick={() => {
+                      setActiveJourneyIdx(idx);
+                      setIsJourneyAuto(false);
+                    }}
                     onMouseEnter={() => setActiveJourneyIdx(idx)}
-                    className={`relative w-full lg:w-auto flex flex-row lg:flex-col items-start lg:items-center lg:text-center gap-3.5 lg:gap-0 p-3.5 sm:p-4 lg:p-0 rounded-2xl lg:rounded-none border lg:border-0 transition-colors cursor-pointer group ${
+                    className={`relative w-full lg:w-auto flex flex-row lg:flex-col items-start lg:items-center lg:text-center gap-3.5 lg:gap-0 p-4 lg:p-0 rounded-2xl lg:rounded-none border lg:border-0 transition-colors cursor-pointer group ${
                       isLastOddTabletCard ? 'md:col-span-2 lg:col-span-1' : ''
                     } ${
                       isActive
-                        ? 'bg-white/[0.08] lg:bg-transparent border-[#FFD966]/50'
-                        : 'bg-white/[0.03] lg:bg-transparent border-white/10 hover:bg-white/[0.06] lg:hover:bg-transparent'
+                        ? 'bg-[#121C45]/85 lg:bg-transparent border-[#FFD966]/60'
+                        : 'bg-[#121C45]/55 lg:bg-transparent border-white/15 hover:bg-[#121C45]/75 lg:hover:bg-transparent'
                     } ${isLowerArc ? 'lg:pt-14' : 'lg:pt-0'}`}
                   >
                     {/* Mobile Vertical Connector Thread */}
                     {idx < PUBLISHING_JOURNEY_STAGES.length - 1 && (
                       <span
                         aria-hidden="true"
-                        className="md:hidden absolute left-[35px] top-[56px] bottom-[-18px] w-px bg-[#FFD966]/30 pointer-events-none"
+                        className="md:hidden absolute left-[37px] top-[58px] bottom-[-18px] w-px bg-[#FFD966]/35 pointer-events-none"
                       />
                     )}
 
                     <button
                       type="button"
-                      onClick={() => setActiveJourneyIdx(idx)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveJourneyIdx(idx);
+                        setIsJourneyAuto(false);
+                      }}
                       aria-label={`${stage.step}. ${stage.label}`}
                       aria-current={isActive ? 'step' : undefined}
                       className={`relative z-10 w-11 h-11 lg:w-12 lg:h-12 shrink-0 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer border ${
@@ -698,47 +813,53 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           ? 'bg-[#FFD966] border-[#FFD966] shadow-[0_0_24px_rgba(255,217,102,0.45)] scale-105'
                           : isReached
                           ? 'bg-[#243B8A] border-[#FFD966] text-[#FFD966]'
-                          : 'bg-[#121C45] border-[#FFFDF7]/35 group-hover:border-[#FFD966]'
+                          : 'bg-[#111B3E] border-[#FFFDF7]/35 group-hover:border-[#FFD966]'
                       }`}
                     >
+                      {isActive && (
+                        <span
+                          aria-hidden="true"
+                          className="akath-medallion-pulse pointer-events-none absolute -inset-1.5 rounded-full border border-[#FFD966]"
+                        />
+                      )}
                       <JourneyStageGlyph index={idx} isActive={isActive} />
                     </button>
 
                     <span
                       aria-hidden="true"
-                      className={`hidden lg:block w-px h-5 my-2 transition-colors ${
+                      className={`hidden lg:block w-px h-5 my-2.5 transition-colors ${
                         isActive ? 'bg-[#FFD966]' : 'bg-[#FFFDF7]/25'
                       }`}
                     />
 
-                    <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex-1 min-w-0 space-y-1.5">
                       <div className="flex items-center justify-between lg:justify-center gap-1.5 lg:gap-2 flex-wrap">
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span
-                            className={`font-serif text-lg lg:text-2xl font-medium leading-none tabular-nums transition-colors ${
-                              isActive ? 'text-[#FFD966]' : 'text-[#FFFDF7]/45'
+                            className={`font-serif text-lg lg:text-2xl font-semibold leading-none tabular-nums transition-colors ${
+                              isActive ? 'text-[#FFD966]' : 'text-[#FFFDF7]/50'
                             }`}
                           >
                             {stage.step}
                           </span>
-                          <h3 className="font-mono text-xs sm:text-[13px] lg:text-sm font-semibold uppercase tracking-[0.1em] lg:tracking-[0.14em] text-[#FFFDF7]">
+                          <h3 className="font-mono text-xs sm:text-[13px] lg:text-sm font-semibold uppercase tracking-[0.12em] text-[#FFFDF7]">
                             {stage.step}. {stage.label}
                           </h3>
                         </div>
-                        <span className="lg:hidden text-[10px] font-mono uppercase tracking-[0.12em] text-[#FFD966]/85 shrink-0">
+                        <span className="lg:hidden text-[10.5px] font-mono uppercase tracking-[0.12em] text-[#FFD966] shrink-0">
                           {isMr ? `टप्पा ${stage.step}` : `0${idx + 1}/05`}
                         </span>
                       </div>
 
-                      <p className="text-[13px] lg:text-[13.5px] text-[#FFFDF7]/85 leading-relaxed max-w-none lg:max-w-[24ch] lg:mx-auto">
+                      <p className="text-[13px] lg:text-[13.5px] text-[#FFFDF7]/90 leading-relaxed max-w-none lg:max-w-[24ch] lg:mx-auto">
                         {isMr ? stage.descriptionMr : stage.descriptionEn}
                       </p>
 
-                      <div className="pt-0.5 lg:pt-1 flex items-center lg:justify-center gap-2 text-[10px] lg:text-[10.5px] font-mono uppercase tracking-[0.1em] lg:tracking-[0.12em] text-[#FFD966]/90">
+                      <div className="pt-0.5 lg:pt-1 flex items-center lg:justify-center gap-2 text-[10.5px] font-mono uppercase tracking-[0.12em] text-[#FFD966]/95">
                         <span
                           aria-hidden="true"
                           className={`hidden sm:inline-block w-3 lg:w-4 h-px ${
-                            isActive ? 'bg-[#EF6855]' : 'bg-[#FFFDF7]/30'
+                            isActive ? 'bg-[#EF6855]' : 'bg-[#FFFDF7]/35'
                           }`}
                         />
                         <span>
@@ -752,13 +873,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </ol>
           </div>
 
-          {/* Rounded-Full Interactive Stage Stepper */}
-          <div className="pt-5 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-baseline sm:items-center gap-2.5 sm:gap-3 text-xs sm:text-sm font-serif text-[#FFFDF7]/90">
+          {/* Interactive Stage Stepper */}
+          <div className="pt-6 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-baseline sm:items-center gap-2.5 sm:gap-3 text-xs sm:text-sm font-serif text-[#FFFDF7]/95">
               <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-[#FFD966] tabular-nums shrink-0">
                 {PUBLISHING_JOURNEY_STAGES[activeJourneyIdx]?.step} / 05
               </span>
-              <span aria-hidden="true" className="text-[#FFFDF7]/30 shrink-0">
+              <span aria-hidden="true" className="text-[#FFFDF7]/35 shrink-0">
                 ·
               </span>
               <span>
@@ -768,28 +889,44 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </span>
             </div>
 
-            <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 w-full sm:w-auto">
+            <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0 w-full sm:w-auto">
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => setIsJourneyAuto((prev) => !prev)}
+                aria-label={
+                  isJourneyAuto ? 'Pause publishing stages' : 'Play publishing stages'
+                }
+                className="w-10 h-10 rounded-full border border-[#FFFDF7]/25 hover:border-[#FFD966] text-[#FFD966] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                {isJourneyAuto ? (
+                  <Pause className="w-3.5 h-3.5" />
+                ) : (
+                  <Play className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsJourneyAuto(false);
                   setActiveJourneyIdx((prev) =>
                     prev === 0
                       ? PUBLISHING_JOURNEY_STAGES.length - 1
                       : prev - 1
-                  )
-                }
-                className="min-h-[44px] flex-1 sm:flex-none px-4 py-2 rounded-full border border-[#FFFDF7]/25 hover:border-[#FFD966] text-[11px] font-mono uppercase tracking-[0.12em] text-[#FFFDF7] transition-colors cursor-pointer whitespace-nowrap"
+                  );
+                }}
+                className="min-h-[42px] flex-1 sm:flex-none px-4 py-2 rounded-full border border-[#FFFDF7]/25 hover:border-[#FFD966] text-[11px] font-mono uppercase tracking-[0.12em] text-[#FFFDF7] transition-colors cursor-pointer whitespace-nowrap"
               >
                 {isMr ? '← मागे' : '← Prev'}
               </button>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  setIsJourneyAuto(false);
                   setActiveJourneyIdx(
                     (prev) => (prev + 1) % PUBLISHING_JOURNEY_STAGES.length
-                  )
-                }
-                className="min-h-[44px] flex-1 sm:flex-none px-5 py-2 rounded-full bg-[#FFD966] hover:bg-[#ffe38a] text-[#1C1917] text-[11px] font-mono font-semibold uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap"
+                  );
+                }}
+                className="min-h-[42px] flex-1 sm:flex-none px-5 py-2 rounded-full bg-[#FFD966] hover:bg-[#f4c94b] text-[#111B3E] text-[11px] font-mono font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap"
               >
                 {isMr ? 'पुढील टप्पा →' : 'Next Stage →'}
               </button>
@@ -799,27 +936,48 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
 
       {/* =====================================================================
-          4. OUR BOOKS — MIDDLE-OF-PAGE 3D ROTATING BOOK STAGE + SWIPEABLE FOLIO GRID
+          4. OUR BOOKS — GOLDEN FORT SUN HALFTONE GALLERY + 3D STAGE + VACHANKATTA PLATES
           ===================================================================== */}
       <section
         data-testid="home-published-books"
-        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-8 sm:py-11 lg:py-14 border-b border-[#E5DEC9]/75 bg-[#FFFDF7]"
+        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-16 sm:py-22 lg:py-28 border-b border-[#E4DCCB] bg-[#FAF7F0]"
       >
-        <div className="max-w-[1340px] mx-auto px-4 sm:px-8 lg:px-12 space-y-5 sm:space-y-6 lg:space-y-7 min-w-0">
-          {/* Center-Aligned Header */}
+        {/* Crisp Golden Fort & Rising Sun Halftone Backdrop Anchored Cleanly Behind the Gallery Header */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[440px] sm:h-[520px] lg:h-[580px] overflow-hidden"
+        >
+          <HalftoneBackdropPlate
+            scene="golden-fort-sun"
+            isMr={isMr}
+            objectPosition="center 36%"
+            opacityClass="opacity-[0.38]"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, rgba(250,247,240,0.68) 0%, rgba(250,247,240,0.46) 44%, rgba(250,247,240,0.92) 82%, #FAF7F0 100%)',
+            }}
+          />
+        </div>
+
+        <div className="relative z-10 max-w-[1320px] mx-auto px-4 sm:px-8 lg:px-12 space-y-8 sm:space-y-10 min-w-0">
+          {/* Center-Aligned Gallery Header */}
           <div className="max-w-3xl mx-auto text-center space-y-3">
-            <div className="flex items-center justify-center gap-3">
-              <p className="text-[11px] sm:text-xs font-mono font-semibold uppercase tracking-[0.18em] text-[#174D3A]">
+            <div className="flex items-center justify-center gap-3 text-[11px] font-mono font-semibold uppercase tracking-[0.2em]">
+              <p className="text-[#7D3A2A]">
                 {isMr ? '०३ · प्रकाशित ग्रंथसूची' : '03 · OUR BOOKS'}
               </p>
-              <span className="lg:hidden inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-white/80 border border-[#DCD4C0] text-[10px] font-mono font-semibold text-[#243B8A] tabular-nums">
+              <span className="lg:hidden text-[#1E357A] tabular-nums">
+                ·{' '}
                 {isMr
                   ? `०${activeBookRailIndex + 1} / ०${books.length}`
                   : `0${activeBookRailIndex + 1} / 0${books.length}`}
               </span>
             </div>
 
-            <h2 className="text-2xl sm:text-4xl lg:text-[42px] font-serif not-italic font-medium text-[#1C1917] tracking-tight leading-tight">
+            <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-serif not-italic font-semibold text-[#0F1117] leading-tight">
               Books We Bring to Life.
             </h2>
 
@@ -835,11 +993,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={() => scrollToBookCard(activeBookRailIndex - 1)}
                   disabled={activeBookRailIndex <= 0}
                   aria-label={isMr ? 'मागील पुस्तक' : 'Previous book'}
-                  className="w-8 h-8 rounded-full bg-white/85 border border-[#DCD4C0] hover:border-[#243B8A] disabled:opacity-40 text-[#1C1917] flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="w-9 h-9 rounded-full bg-white border border-[#E4DCCB] hover:border-[#1E357A] disabled:opacity-40 text-[#141519] flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <div className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/85 border border-[#DCD4C0]">
+                <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[#FAF7F0] border border-[#E4DCCB]">
                   {books.map((b, idx) => {
                     const isActiveSnap = idx === activeBookRailIndex;
                     return (
@@ -850,10 +1008,10 @@ export const HomeView: React.FC<HomeViewProps> = ({
                         onClick={() => scrollToBookCard(idx)}
                         aria-label={`${isMr ? 'पुस्तक' : 'Edition'} 0${idx + 1}`}
                         aria-current={isActiveSnap ? 'true' : undefined}
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums transition-colors cursor-pointer ${
+                        className={`px-2.5 py-0.5 rounded-full text-[10.5px] font-mono font-bold tabular-nums transition-colors cursor-pointer ${
                           isActiveSnap
-                            ? 'bg-[#243B8A] text-[#FFFDF7]'
-                            : 'text-[#57534E] hover:text-[#1C1917]'
+                            ? 'bg-[#1E357A] text-[#FFFDF7]'
+                            : 'text-[#5A554C] hover:text-[#141519]'
                         }`}
                       >
                         0{idx + 1}
@@ -867,7 +1025,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   onClick={() => scrollToBookCard(activeBookRailIndex + 1)}
                   disabled={activeBookRailIndex >= books.length - 1}
                   aria-label={isMr ? 'पुढील पुस्तक' : 'Next book'}
-                  className="w-8 h-8 rounded-full bg-white/85 border border-[#DCD4C0] hover:border-[#243B8A] disabled:opacity-40 text-[#1C1917] flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  className="w-9 h-9 rounded-full bg-white border border-[#E4DCCB] hover:border-[#1E357A] disabled:opacity-40 text-[#141519] flex items-center justify-center transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -876,7 +1034,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('/books')}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap shadow-sm"
+                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#1E357A] hover:bg-[#152557] text-[#FFFDF7] text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
               >
                 <span>Explore the Catalogue →</span>
               </button>
@@ -898,12 +1056,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
             />
           </div>
 
-          {/* Synchronized Horizontal Swipe Rail (<lg) & Clean Glassmorphic 3-Col Ledger (lg+) */}
+          {/* Synchronized Horizontal Swipe Rail (<lg) & Gallery 3-Col Ledger (lg+) */}
           <div
             ref={catalogRailRef}
             onScroll={handleCatalogRailScroll}
             data-testid="home-catalog-horizontal-scroll"
-            className="akath-swipe-rail flex lg:grid lg:grid-cols-3 overflow-x-auto lg:overflow-visible snap-x snap-mandatory gap-4 sm:gap-5 lg:gap-8 items-stretch w-full max-w-full pb-2 lg:pb-0"
+            className="akath-swipe-rail flex lg:grid lg:grid-cols-3 overflow-x-auto lg:overflow-visible snap-x snap-mandatory gap-4 sm:gap-5 lg:gap-7 items-stretch w-full max-w-full pb-2 lg:pb-0"
           >
             {books.map((book, idx) => {
               const bookAuthor = authors.find((a) => a.id === book.authorId);
@@ -932,14 +1090,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   key={book.id}
                   data-testid={`home-book-showcase-${book.id}`}
                   onMouseEnter={() => setActiveBookRailIndex(idx)}
-                  className={`snap-start shrink-0 w-[85vw] max-w-[330px] sm:w-[368px] md:w-[388px] lg:w-auto h-full rounded-2xl overflow-hidden border flex flex-col justify-between transition-colors duration-200 ${
+                  className={`snap-start shrink-0 w-[85vw] max-w-[330px] sm:w-[368px] md:w-[388px] lg:w-auto h-full rounded-2xl overflow-hidden border flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 bg-white ${
                     isHighlighted
-                      ? 'border-[#243B8A]/40 bg-white shadow-[0_16px_40px_-22px_rgba(36,59,138,0.26)]'
-                      : 'border-[#DCD4C0]/85 bg-white/95 hover:border-[#243B8A]/35'
+                      ? 'border-[#1E357A]/40 shadow-[0_18px_38px_-24px_rgba(20,21,25,0.2)]'
+                      : 'border-[#E4DCCB] hover:border-[#1E357A]/35'
                   }`}
                 >
-                  <div className="px-4 sm:px-5 py-2.5 sm:py-3 bg-[#FAF6EC]/80 border-b border-[#E5DEC9]/80 flex items-center justify-between text-[10.5px] sm:text-[11px] font-mono text-[#57534E]">
-                    <span className="font-semibold text-[#243B8A] tabular-nums">
+                  <div className="px-4 sm:px-5 py-2.5 bg-[#FAF7F0] border-b border-[#EAE3D5] flex items-center justify-between text-[10.5px] font-mono text-[#6B655D]">
+                    <span className="font-bold text-[#1E357A] tabular-nums">
                       EDITION 0{idx + 1}
                     </span>
                     <span>
@@ -950,9 +1108,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <div className="flex flex-row lg:flex-col flex-1 min-w-0">
                     <div
                       onClick={() => onNavigate(`/books/${book.slug}`)}
-                      className="w-[106px] sm:w-[126px] lg:w-full lg:h-[250px] shrink-0 bg-[#FAF6EC]/45 p-3 sm:p-4 lg:px-6 flex items-center justify-center border-r lg:border-r-0 lg:border-b border-[#E5DEC9]/80 cursor-pointer"
+                      className="w-[106px] sm:w-[126px] lg:w-full lg:h-[260px] shrink-0 bg-[#F4EFE4] p-3 sm:p-4 lg:px-6 flex items-center justify-center border-r lg:border-r-0 lg:border-b border-[#EAE3D5] cursor-pointer"
                     >
-                      <div className="w-full max-w-[86px] sm:max-w-[102px] lg:max-w-[152px]">
+                      <div className="w-full max-w-[86px] sm:max-w-[102px] lg:max-w-[152px] shadow-[0_16px_28px_-12px_rgba(20,21,25,0.3)]">
                         <BookCoverArt
                           book={book}
                           author={bookAuthor}
@@ -962,15 +1120,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="p-3.5 sm:p-5 lg:p-6 flex-1 min-w-0 flex flex-col justify-between space-y-3 lg:space-y-4">
-                      <div className="space-y-1 sm:space-y-1.5 min-w-0">
-                        <p className="text-[10px] sm:text-[11px] font-mono uppercase tracking-[0.14em] text-[#174D3A] font-semibold truncate">
+                    <div className="p-4 sm:p-5 lg:p-6 flex-1 min-w-0 flex flex-col justify-between space-y-3 lg:space-y-4">
+                      <div className="space-y-1.5 min-w-0">
+                        <p className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#7D3A2A] font-semibold truncate">
                           {displayCategory}
                         </p>
 
                         <h3
                           onClick={() => onNavigate(`/books/${book.slug}`)}
-                          className="text-base sm:text-lg lg:text-xl font-serif not-italic font-medium text-[#1C1917] hover:text-[#243B8A] transition-colors cursor-pointer leading-snug line-clamp-2"
+                          className="text-base sm:text-lg lg:text-xl font-serif not-italic font-semibold text-[#141519] hover:text-[#1E357A] transition-colors cursor-pointer leading-snug line-clamp-2"
                         >
                           {displayTitle}
                         </h3>
@@ -981,19 +1139,19 @@ export const HomeView: React.FC<HomeViewProps> = ({
                             onClick={() =>
                               onNavigate(`/authors/${bookAuthor.slug}`)
                             }
-                            className="text-xs sm:text-sm font-serif not-italic font-normal text-[#243B8A] hover:underline cursor-pointer text-left truncate block max-w-full"
+                            className="text-xs sm:text-sm font-serif not-italic font-medium text-[#1E357A] hover:underline cursor-pointer text-left truncate block max-w-full"
                           >
                             {displayAuthor}
                           </button>
                         )}
 
-                        <p className="text-[11.5px] sm:text-xs text-[#525665] leading-relaxed line-clamp-2 lg:line-clamp-3 pt-0.5">
+                        <p className="text-[12px] sm:text-[13px] text-[#4A463F] leading-relaxed line-clamp-2 lg:line-clamp-3 pt-0.5">
                           {displayDescription}
                         </p>
                       </div>
 
-                      <div className="pt-2.5 sm:pt-3.5 lg:pt-4 border-t border-[#E5DEC9]/80 flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-mono text-base sm:text-lg font-semibold text-[#1C1917] tabular-nums">
+                      <div className="pt-3 border-t border-[#EAE3D5] flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-base sm:text-lg font-bold text-[#141519] tabular-nums">
                           ₹{book.price}
                         </span>
 
@@ -1001,22 +1159,22 @@ export const HomeView: React.FC<HomeViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onNavigate(`/books/${book.slug}`)}
-                            className="min-h-[38px] px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full text-[11.5px] sm:text-xs font-medium text-[#1C1917] hover:text-[#243B8A] border border-[#DCD4C0] hover:border-[#243B8A] transition-colors cursor-pointer whitespace-nowrap"
+                            className="min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-semibold text-[#141519] hover:text-[#1E357A] border border-[#E4DCCB] hover:border-[#1E357A] transition-colors cursor-pointer whitespace-nowrap"
                           >
                             {isMr ? 'पहा' : 'View'}
                           </button>
                           <button
                             type="button"
                             onClick={() => onAddToCart(book.id)}
-                            className={`min-h-[38px] px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-[11.5px] sm:text-xs font-medium transition-colors inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap ${
+                            className={`min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-full text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
                               isAdded
-                                ? 'bg-[#174D3A] text-[#FFFDF7]'
-                                : 'bg-[#EF6855] hover:bg-[#d95643] text-[#FFFDF7]'
+                                ? 'bg-[#1E357A] text-[#FAF7F0]'
+                                : 'bg-[#C84B31] hover:bg-[#A93B24] text-[#FFFDF9]'
                             }`}
                           >
                             {isAdded ? (
                               <>
-                                <Check className="w-3.5 h-3.5 shrink-0" />
+                                <Check className="w-3.5 h-3.5 text-[#FFD966] shrink-0" />
                                 <span>{isMr ? 'जोडले' : 'Added'}</span>
                               </>
                             ) : (
@@ -1034,39 +1192,127 @@ export const HomeView: React.FC<HomeViewProps> = ({
               );
             })}
           </div>
+
+          {/* Vachankatta & First Page Reader Companion Plates (Indian Halftone Editorial Prints) */}
+          {(featuredExcerpt || featuredArticle) && (
+            <div className="pt-4 grid grid-cols-1 md:grid-cols-2 gap-5 lg:gap-7">
+              {featuredExcerpt && (
+                <article
+                  onClick={() => onNavigate('/vachankatta/first-page')}
+                  className="group cursor-pointer rounded-2xl overflow-hidden border border-[#E4DCCB] bg-[#FFFFFF] shadow-[0_14px_32px_-22px_rgba(20,21,25,0.14)] hover:border-[#1E357A]/40 transition-colors flex flex-col sm:flex-row items-stretch"
+                >
+                  <div className="sm:w-[42%] shrink-0">
+                    <HalftonePrintCardImage
+                      scene="himalayan-peaks"
+                      isMr={isMr}
+                      aspectClass="aspect-[16/10] sm:aspect-auto sm:h-full"
+                    />
+                  </div>
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
+                    <div className="space-y-1.5">
+                      <p className="text-[10.5px] font-mono uppercase tracking-[0.16em] text-[#7D3A2A] font-semibold">
+                        {isMr ? 'पहिलं पान · उतारा वाचन' : 'First Page · Reading Excerpt'}
+                      </p>
+                      <h3 className="font-serif text-lg font-semibold text-[#141519] group-hover:text-[#1E357A] transition-colors leading-snug line-clamp-2">
+                        {featuredExcerpt.title}
+                      </h3>
+                      <p className="text-xs sm:text-[13px] text-[#4A463F] line-clamp-2 leading-relaxed">
+                        {featuredExcerpt.openingHook ||
+                          featuredExcerpt.excerptParagraphs?.[0] ||
+                          featuredExcerpt.editorialNote}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E357A]">
+                      <span>{isMr ? 'पहिलं पान वाचा' : 'Read Opening Pages'}</span>
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </div>
+                </article>
+              )}
+
+              {featuredArticle && (
+                <article
+                  onClick={() =>
+                    onNavigate(`/vachankatta/${featuredArticle.slug}`)
+                  }
+                  className="group cursor-pointer rounded-2xl overflow-hidden border border-[#E4DCCB] bg-[#FFFFFF] shadow-[0_14px_32px_-22px_rgba(20,21,25,0.14)] hover:border-[#1E357A]/40 transition-colors flex flex-col sm:flex-row items-stretch"
+                >
+                  <div className="sm:w-[42%] shrink-0">
+                    <HalftonePrintCardImage
+                      scene="backwaters-dusk"
+                      isMr={isMr}
+                      aspectClass="aspect-[16/10] sm:aspect-auto sm:h-full"
+                    />
+                  </div>
+                  <div className="p-5 flex-1 flex flex-col justify-between space-y-3">
+                    <div className="space-y-1.5">
+                      <p className="text-[10.5px] font-mono uppercase tracking-[0.16em] text-[#7D3A2A] font-semibold">
+                        {isMr ? 'वाचनकट्टा · संपादकीय लेख' : 'Vachankatta · Literary Essay'}
+                      </p>
+                      <h3 className="font-serif text-lg font-semibold text-[#141519] group-hover:text-[#1E357A] transition-colors leading-snug line-clamp-2">
+                        {featuredArticle.title}
+                      </h3>
+                      <p className="text-xs sm:text-[13px] text-[#4A463F] line-clamp-2 leading-relaxed">
+                        {featuredArticle.summary}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E357A]">
+                      <span>{isMr ? 'लेख वाचा' : 'Explore Vachankatta'}</span>
+                      <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </span>
+                  </div>
+                </article>
+              )}
+            </div>
+          )}
         </div>
       </section>
 
       {/* =====================================================================
-          5. FOR AUTHORS — ILLUSTRATED ARCHIVAL LITERARY ATELIER & WRITER DESK
+          5. FOR AUTHORS — INDIAN HERITAGE COURTYARD HALFTONE & WRITER DESK (#19)
           ===================================================================== */}
       <section
         data-testid="home-manuscript-desk"
-        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-12 sm:py-16 lg:py-20 border-b border-[#DCD4C0]/80 bg-[#F4EDE0] text-[#1C1917]"
+        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden pt-14 pb-24 sm:pt-18 sm:pb-32 lg:pt-22 lg:pb-36 border-b border-[#E4DCCB] bg-[#FAF7F0] text-[#141519]"
       >
-        {/* Layered Sahyadri Mountains & Nanded Godavari Dusk Landscape (20–25% Opacity SVG) */}
-        <AuthorsLandscapeBackdrop />
+        {/* Heritage Sandstone Courtyard Verandah 2K Artwork — Anchored to Natural Scenic Horizon Height so It Stays Tack-Sharp */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[460px] sm:h-[540px] lg:h-[620px] overflow-hidden"
+        >
+          <HalftoneBackdropPlate
+            scene="courtyard-writer"
+            isMr={isMr}
+            objectPosition="center bottom"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'linear-gradient(180deg, #FAF7F0 0%, rgba(250,247,240,0.88) 18%, rgba(250,247,240,0.22) 54%, rgba(250,247,240,0.06) 100%)',
+            }}
+          />
+        </div>
 
-        <div className="relative z-10 max-w-[1280px] mx-auto px-4 sm:px-8 lg:px-12 space-y-7 sm:space-y-8 min-w-0">
-          {/* Center-Aligned High-Impact Editorial Header */}
-          <div className="max-w-3xl mx-auto text-center space-y-3">
-            <div className="inline-flex items-center justify-center gap-2 text-[11px] sm:text-xs font-mono font-semibold uppercase tracking-[0.18em] text-[#174D3A]">
-              <Sparkles className="w-3.5 h-3.5 text-[#C89D54]" />
-              <span>{isMr ? '०४ · लेखकांसाठी' : '04 · FOR AUTHORS'}</span>
-            </div>
+        <div className="relative z-10 max-w-[1240px] mx-auto px-4 sm:px-8 lg:px-12 space-y-8 sm:space-y-10 min-w-0">
+          {/* Unboxed Editorial Header Directly on Pure Archival Paper */}
+          <div className="max-w-2xl mx-auto text-center space-y-3">
+            <p className="text-[11px] font-mono font-medium uppercase tracking-[0.2em] text-[#7D3A2A]">
+              {isMr ? '०४ · लेखकांसाठी' : '04 · FOR AUTHORS'}
+            </p>
 
-            <h2 className="text-2xl sm:text-4xl lg:text-[42px] font-serif not-italic font-semibold text-[#1C1917] tracking-tight leading-tight">
+            <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-serif not-italic font-semibold text-[#141519] leading-tight">
               Have a Manuscript? Let&apos;s Talk.
             </h2>
 
-            <p className="text-sm sm:text-base font-normal text-[#44403C] leading-relaxed max-w-[54ch] mx-auto">
+            <p className="text-sm sm:text-base font-normal text-[#3E3A35] leading-relaxed max-w-[52ch] mx-auto">
               {isMr
                 ? 'प्रत्येक पुस्तकाची सुरुवात एका कल्पनेतून होते. आपल्या संहितेला प्रकाशनाच्या दिशेने नेऊ इच्छिणाऱ्या लेखकांचे आम्ही स्वागत करतो.'
                 : 'Every book begins with an idea. Explore our editorial studio guide and share your manuscript with Akath Prakashan.'}
             </p>
           </div>
 
-          {/* Interactive Warm Archival Writer Studio UI */}
+          {/* Interactive Writer Studio Console */}
           <div data-testid="home-authors-pillars-rail" className="min-w-0">
             <AuthorStudioExperience isMr={isMr} onNavigate={onNavigate} />
           </div>
@@ -1075,9 +1321,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('/submit-manuscript')}
-              className="inline-flex items-center gap-2 px-6.5 py-3 rounded-full bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-xs sm:text-sm font-medium shadow-[0_12px_28px_-10px_rgba(36,59,138,0.45)] transition-colors cursor-pointer"
+              className="min-h-[46px] inline-flex items-center gap-2 px-7 py-3 rounded-full bg-[#1E357A] hover:bg-[#152557] text-[#FFFDF7] text-xs sm:text-sm font-medium shadow-[0_14px_30px_-12px_rgba(20,21,25,0.45)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Feather className="w-4 h-4 text-[#FFD966]" />
+              <Feather className="w-4 h-4 text-[#E8C56E]" />
               <span>
                 {isMr ? 'संहिता पाठवा' : 'Submit Your Manuscript'}
               </span>
@@ -1088,74 +1334,93 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
 
       {/* =====================================================================
-          6. ABOUT AKATH PRAKASHAN — STREAMLINED LITERARY ETHOS & IMPRINT SEAL
+          6. ABOUT AKATH PRAKASHAN — FRAMED FINE-ART HALFTONE MONOGRAPH DIPTYCH (#05)
           ===================================================================== */}
       <section
         data-testid="home-about-akath"
-        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden pt-10 pb-40 sm:pt-16 sm:pb-52 lg:pt-20 lg:pb-64 bg-[#FAF6EC]"
+        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden py-16 sm:py-24 lg:py-28 bg-[#FAF7F0]"
       >
-        {/* Layered Sahyadri Mountains, Buddhist Stupa & Intergenerational Banyan Dusk Landscape */}
-        <AboutLandscapeBackdrop />
-
-        <div className="relative z-10 max-w-[960px] mx-auto px-4 sm:px-8 lg:px-12 space-y-6 min-w-0 pointer-events-none">
-          <div className="py-4 sm:py-6 flex flex-col items-center text-center space-y-5">
-            <AnimatedTortoiseEmblem
-              variant="forest"
-              animate={false}
-              className="w-20 h-20 sm:w-24 sm:h-24 shrink-0 pointer-events-auto"
-            />
-
-            <div className="space-y-2.5 max-w-2xl mx-auto pointer-events-auto">
-              <p className="text-[11px] sm:text-xs font-mono not-italic font-bold uppercase tracking-[0.2em] text-[#1D327A]">
-                {isMr
-                  ? '०५ · आमची ओळख · THE JOURNEY OF A STORY'
-                  : '05 · ABOUT AKATH PRAKASHAN · THE JOURNEY OF A STORY'}
-              </p>
-
-              <h2 className="text-2xl sm:text-4xl font-serif not-italic font-semibold text-[#141210] tracking-tight leading-tight [text-wrap:balance]">
-                Rooted in Language. Driven by Stories.
-              </h2>
-
-              <p className="text-sm sm:text-[16.5px] font-sans not-italic font-normal text-[#2C2825] leading-relaxed">
-                {isMr
-                  ? 'अकथ प्रकाशन ही विचारशील लेखन, अर्थपूर्ण कथा आणि नवे आवाज मुद्रित स्वरूपात वाचकांपर्यंत आणण्यासाठी बांधिलकी जपणारी मराठी प्रकाशन संस्था आहे.'
-                  : 'Akath Prakashan is a Marathi publishing initiative committed to bringing thoughtful writing, meaningful stories and new voices into print.'}
-              </p>
-
-              <p className="font-serif text-base sm:text-lg font-semibold text-[#123F30] pt-1">
-                {isMr
-                  ? 'संथ पावले · सखोल अक्षरे · चिरंतन ग्रंथ'
-                  : 'Slow steps. Deep letters. Enduring books.'}
+        <div className="relative z-10 max-w-[1200px] mx-auto px-4 sm:px-8 lg:px-12 min-w-0">
+          <div className="rounded-3xl bg-[#FFFFFF] border border-[#E4DCCB] shadow-[0_24px_60px_-34px_rgba(20,21,25,0.16)] overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch">
+            {/* Left 5 Columns: Crisp, Un-Obscured Framed Banyan Roots Lithograph Plate (#05) */}
+            <div className="lg:col-span-5 relative min-h-[260px] sm:min-h-[320px] lg:min-h-full border-b lg:border-b-0 lg:border-r border-[#E4DCCB] overflow-hidden">
+              <HalftoneBackdropPlate
+                scene="banyan-roots"
+                isMr={isMr}
+                objectPosition="center center"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#141519]/55 to-transparent"
+              />
+              <p className="absolute left-5 bottom-4 z-10 text-[10.5px] font-mono uppercase tracking-[0.18em] text-[#FFFDF7]/90">
+                {isMr ? 'अकथ प्रकाशन · नांदेड' : 'Akath Imprint · Nanded'}
               </p>
             </div>
 
-            <div className="pt-2 w-full sm:w-auto flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pointer-events-auto max-w-sm sm:max-w-none mx-auto">
-              <button
-                type="button"
-                data-testid="brand-film-discover-books"
-                onClick={() => onNavigate('/books')}
-                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 rounded-full bg-[#EF6855] hover:bg-[#d95643] text-[#FFFDF7] text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <BookOpen className="w-4 h-4 shrink-0" />
-                <span>{isMr ? 'आमची पुस्तके पहा' : 'Discover Our Books'}</span>
-              </button>
+            {/* Right 7 Columns: Pure Editorial Monograph & Tortoise Seal */}
+            <div className="lg:col-span-7 px-6 py-9 sm:px-10 sm:py-12 lg:px-14 lg:py-14 flex flex-col items-center lg:items-start text-center lg:text-left justify-center space-y-5">
+              <div className="w-16 h-16 sm:w-18 sm:h-18 rounded-full bg-[#FAF7F0] border border-[#E4DCCB] flex items-center justify-center p-1.5">
+                <AnimatedTortoiseEmblem
+                  variant="forest"
+                  animate={true}
+                  hideAndSeekOnHover={true}
+                  className="w-full h-full shrink-0"
+                />
+              </div>
 
-              <button
-                type="button"
-                onClick={() => onNavigate('/about')}
-                className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 sm:px-6 py-2.5 rounded-full bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <span className="truncate">
+              <div className="space-y-3 max-w-xl">
+                <p className="text-[11px] font-mono not-italic font-medium uppercase tracking-[0.2em] text-[#7D3A2A]">
                   {isMr
-                    ? 'अकथ प्रकाशनविषयी · About Akath Prakashan'
-                    : 'About Akath Prakashan'}
-                </span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
+                    ? '०५ · आमची ओळख · THE JOURNEY OF A STORY'
+                    : '05 · ABOUT AKATH PRAKASHAN · THE JOURNEY OF A STORY'}
+                </p>
+
+                <h2 className="text-2xl sm:text-4xl font-serif not-italic font-semibold text-[#141519] leading-tight [text-wrap:balance]">
+                  Rooted in Language. Driven by Stories.
+                </h2>
+
+                <p className="text-sm sm:text-[15.5px] font-sans not-italic font-normal text-[#3E3A35] leading-relaxed">
+                  {isMr
+                    ? 'अकथ प्रकाशन ही विचारशील लेखन, अर्थपूर्ण कथा आणि नवे आवाज मुद्रित स्वरूपात वाचकांपर्यंत आणण्यासाठी बांधिलकी जपणारी मराठी प्रकाशन संस्था आहे.'
+                    : 'Akath Prakashan is a Marathi publishing initiative committed to bringing thoughtful writing, meaningful stories and new voices into print.'}
+                </p>
+
+                <p className="font-serif text-base sm:text-lg font-medium text-[#174D3A] pt-0.5">
+                  {isMr
+                    ? 'संथ पावले · सखोल अक्षरे · चिरंतन ग्रंथ'
+                    : 'Slow steps. Deep letters. Enduring books.'}
+                </p>
+              </div>
+
+              <div className="pt-2 w-full sm:w-auto flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center lg:justify-start gap-3 max-w-sm sm:max-w-none">
+                <button
+                  type="button"
+                  data-testid="brand-film-discover-books"
+                  onClick={() => onNavigate('/books')}
+                  className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full bg-[#C84B31] hover:bg-[#AF3E26] text-[#FFFDF7] text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0" />
+                  <span>{isMr ? 'आमची पुस्तके पहा' : 'Discover Our Books'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/about')}
+                  className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full bg-[#1E357A] hover:bg-[#152557] text-[#FFFDF7] text-xs sm:text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span className="truncate">
+                    {isMr
+                      ? 'अकथ प्रकाशनविषयी · About Akath Prakashan'
+                      : 'About Akath Prakashan'}
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
             </div>
           </div>
         </div>
       </section>
     </div>
   );
-};
+});

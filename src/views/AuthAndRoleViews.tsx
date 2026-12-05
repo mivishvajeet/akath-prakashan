@@ -15,6 +15,10 @@ import { AnimatedTortoiseEmblem } from '../components/SarvamIllustrations';
 import { BookCoverArt } from '../components/BookCoverArt';
 import { OrderHistory } from '../components/OrderHistory';
 import {
+  HalftoneBackdropPlate,
+  HalftoneMastheadShell,
+} from '../components/IndianHalftoneArt';
+import {
   signInWithGooglePopup,
   syncUserProfileToCloud,
   syncSavedAddressToCloud,
@@ -587,8 +591,22 @@ export const AuthPageView: React.FC<{
   };
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen py-8 sm:py-12 px-4 sm:px-6">
-      <div className="max-w-[980px] mx-auto space-y-6">
+    <div className="relative akath-halftone-paper text-[#181A20] min-h-screen py-8 sm:py-12 px-4 sm:px-6 overflow-hidden">
+      <HalftoneBackdropPlate
+        scene="sandstone-horizon"
+        opacityClass="opacity-[0.26]"
+        objectPosition="center top"
+        className="h-[520px] sm:h-[600px] bottom-auto"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(251,247,238,0.88) 0%, rgba(251,247,238,0.78) 55%, rgba(251,247,238,0.92) 100%)',
+        }}
+      />
+      <div className="relative z-10 max-w-[980px] mx-auto space-y-6">
         {/* Top Instant Demo Role & Admin Console Banner */}
         <div
           data-testid="auth-page-demo-banner"
@@ -1639,16 +1657,16 @@ export const ReaderAccountView: React.FC<{
   );
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen py-10 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-[1200px] mx-auto space-y-8">
-        {/* Account Masthead */}
-        <div className="bg-[#243B8A] text-[#FFFDF7] rounded-3xl p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="akath-halftone-paper text-[#181A20] min-h-screen pb-12">
+      {/* Indian Halftone Sahyadri Twilight Account Masthead */}
+      <HalftoneMastheadShell scene="sahyadri-twilight" tone="dark">
+        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="px-2.5 py-0.5 rounded-md bg-[#FFD966] text-[#252832] text-[11px] font-bold uppercase">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-md bg-[#FFD966] text-[#181A20] text-[11px] font-bold uppercase">
                 {user.role}
               </span>
-              <span className="text-[12px] text-[#FFFDF7]/80">{user.email}</span>
+              <span className="text-[12px] text-[#FFFDF7]/85">{user.email}</span>
               {user.emailVerified ? (
                 <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
                   ✓ Verified
@@ -1707,7 +1725,9 @@ export const ReaderAccountView: React.FC<{
             </button>
           </div>
         </div>
+      </HalftoneMastheadShell>
 
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 pt-8 space-y-8">
         {/* Sub-navigation Tabs */}
         <div className="flex flex-wrap gap-2 border-b border-[#E6DFCE] pb-3">
           {[

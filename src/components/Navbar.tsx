@@ -29,6 +29,7 @@ interface NavbarProps {
   currentPath: string;
   cartCount: number;
   onNavigate: (path: string) => void;
+  onPrefetchRoute?: (path: string) => void;
   onOpenSearch: () => void;
   user?: PublicUserProfile | null;
   onLogout?: () => Promise<void>;
@@ -39,10 +40,11 @@ interface NavbarProps {
   immersiveHidden?: boolean;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({
+export const Navbar: React.FC<NavbarProps> = React.memo(({
   currentPath,
   cartCount,
   onNavigate,
+  onPrefetchRoute,
   onOpenSearch,
   user,
   onLogout,
@@ -232,7 +234,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     }
     dropdownTimerRef.current = window.setTimeout(() => {
       setOpenDesktopDropdown(null);
-    }, 140);
+    }, 90);
   };
 
   const handleDrawerDragEnd = (
@@ -361,7 +363,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         data-scrolled="false"
         data-immersive-hidden={immersiveHidden ? 'true' : 'false'}
         aria-hidden={immersiveHidden ? true : undefined}
-        className={`akath-navbar-header sticky top-0 z-50 text-[#1C1917] w-full bg-[#FAF9FF]/98 border-b border-[#E5DEC9]/75 transition-[background-color,box-shadow,transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`akath-navbar-header sticky top-0 z-50 text-[#141519] w-full bg-[#FAF7F0]/96 border-b border-[#E4DCCB] transition-[background-color,box-shadow,transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           immersiveHidden
             ? '-translate-y-full opacity-0 pointer-events-none'
             : 'opacity-100'
@@ -369,46 +371,45 @@ export const Navbar: React.FC<NavbarProps> = ({
       >
         <div className="max-w-[1380px] mx-auto px-3 sm:px-6 lg:px-8">
           {/* =================================================================
-              MAIN LIGHTWEIGHT GLASSMORPHIC HEADER ROW (DESKTOP lg+)
-              Zone 1: Brand Identity | Zone 2: Nav Links + Mega-Popovers | Zone 3: Utilities
+              MAIN EDITORIAL HEADER ROW (DESKTOP lg+)
+              Zone 1: Brand Wordmark | Zone 2: Unboxed Typography Nav | Zone 3: Quiet Utilities + 1 Primary Action
               ================================================================= */}
-          <div className="min-h-[58px] sm:min-h-[64px] py-1.5 flex items-center justify-between gap-1.5 sm:gap-3 lg:gap-3 xl:gap-5">
+          <div className="min-h-[60px] sm:min-h-[66px] py-1.5 flex items-center justify-between gap-2 sm:gap-4 lg:gap-6">
             {/* ZONE 1: Brand Identity */}
             <button
               type="button"
               onClick={() => handleNav('/')}
-              className="group flex items-center gap-2 sm:gap-2.5 text-left focus:outline-none shrink-0 cursor-pointer min-w-0"
+              className="group flex items-center gap-2.5 text-left focus:outline-none shrink-0 cursor-pointer min-w-0"
               aria-label={
                 lang === 'mr'
                   ? 'अकथ प्रकाशन — मुख्यपृष्ठ'
                   : 'Akath Prakashan — Home'
               }
             >
-              <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-white/90 border border-[#DCD4C0] group-hover:border-[#243B8A] group-hover:scale-105 flex items-center justify-center p-0.5 transition-all duration-200 shrink-0 shadow-xs">
+              <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[#FAF7F0] border border-[#DDD3C0] group-hover:border-[#172C68] flex items-center justify-center p-0.5 transition-colors duration-200 shrink-0">
                 <AnimatedTortoiseEmblem
-                  className="w-7 h-7 sm:w-9 sm:h-9 shrink-0"
+                  className="w-7 h-7 sm:w-8 sm:h-8 shrink-0"
                   variant="indigo"
                   animate={true}
+                  hideAndSeekOnHover={true}
                 />
               </div>
               <div className="flex flex-col min-w-0">
-                <span className="font-serif not-italic text-[15.5px] sm:text-[19.5px] font-semibold text-[#1C1917] group-hover:text-[#243B8A] transition-colors leading-none tracking-tight whitespace-nowrap">
+                <span className="font-serif not-italic text-[16px] sm:text-[19px] font-semibold text-[#141519] group-hover:text-[#172C68] transition-colors leading-none tracking-tight whitespace-nowrap">
                   अकथ प्रकाशन
                 </span>
-                <span className="mt-0.5 sm:mt-1 text-[8.5px] sm:text-[9.5px] font-mono uppercase tracking-[0.12em] sm:tracking-[0.16em] text-[#57534E] whitespace-nowrap">
-                  {lang === 'mr'
-                    ? 'मराठी प्रकाशन संस्था'
-                    : 'PUBLISHING HOUSE'}
+                <span className="mt-1 text-[8.5px] sm:text-[9px] font-mono uppercase tracking-[0.18em] text-[#78716C] whitespace-nowrap">
+                  {lang === 'mr' ? 'मराठी प्रकाशन संस्था' : 'AKATH PRAKASHAN'}
                 </span>
               </div>
             </button>
 
-            {/* ZONE 2 (DESKTOP lg+): Clean Lightweight Navigation + Interactive Mega-Dropdowns */}
+            {/* ZONE 2 (DESKTOP xl+ >=1280px): Pure Editorial Typography Navigation (Zero Pill Bubbles, Zero Tablet Overlap) */}
             <nav
               aria-label={
                 lang === 'mr' ? 'मुख्य नेव्हिगेशन' : 'Primary Navigation'
               }
-              className="hidden lg:flex items-center gap-0 xl:gap-1 relative min-w-0"
+              className="hidden xl:flex items-center gap-3.5 2xl:gap-5 relative min-w-0"
             >
               {navItems.map((item) => {
                 const active = isActive(item.path);
@@ -431,42 +432,44 @@ export const Navbar: React.FC<NavbarProps> = ({
                       <button
                         type="button"
                         onClick={() => handleNav(item.path)}
+                        onMouseEnter={() => onPrefetchRoute?.(item.path)}
+                        onFocus={() => onPrefetchRoute?.(item.path)}
                         aria-current={active ? 'page' : undefined}
                         aria-expanded={isDropdownOpen}
-                        className={`relative px-2 xl:px-3 py-1.5 rounded-full text-[12.5px] xl:text-[13.5px] transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
+                        className={`relative px-1.5 py-2 text-[13px] xl:text-[13.5px] tracking-[0.01em] transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1 ${
                           active || isDropdownOpen
-                            ? 'text-[#243B8A] font-semibold bg-[#243B8A]/[0.06]'
-                            : 'text-[#292524] font-medium hover:text-[#243B8A] hover:bg-[#243B8A]/[0.04]'
+                            ? 'text-[#172C68] font-semibold'
+                            : 'text-[#2C2925] font-medium hover:text-[#172C68]'
                         }`}
                       >
                         <span>{item.label}</span>
                         <ChevronDown
-                          className={`w-3.5 h-3.5 opacity-65 transition-transform duration-200 ${
-                            isDropdownOpen ? 'rotate-180 text-[#243B8A]' : ''
+                          className={`w-3.5 h-3.5 opacity-60 transition-transform duration-200 ${
+                            isDropdownOpen ? 'rotate-180 text-[#172C68] opacity-100' : ''
                           }`}
                         />
                         {active && (
                           <motion.span
                             layoutId="akath-active-nav-pill"
-                            className="absolute left-3 right-3 bottom-0.5 h-[2px] rounded-full bg-[#243B8A]"
+                            className="absolute left-1 right-1 bottom-0 h-[1.5px] bg-[#172C68]"
                             transition={{
                               type: 'spring',
-                              stiffness: 400,
+                              stiffness: 420,
                               damping: 34,
                             }}
                           />
                         )}
                       </button>
 
-                      {/* Smooth Frosted Glass Mega-Popover */}
+                      {/* Archival Editorial Index Popover */}
                       <AnimatePresence>
                         {isDropdownOpen && (
                           <motion.div
-                            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+                            initial={{ opacity: 0, y: 6, scale: 0.99 }}
                             animate={{ opacity: 1, y: 0, scale: 1 }}
-                            exit={{ opacity: 0, y: 6, scale: 0.98 }}
+                            exit={{ opacity: 0, y: 4, scale: 0.99 }}
                             transition={{
-                              duration: 0.18,
+                              duration: 0.16,
                               ease: [0.16, 1, 0.3, 1],
                             }}
                             onMouseEnter={() =>
@@ -475,39 +478,39 @@ export const Navbar: React.FC<NavbarProps> = ({
                               )
                             }
                             onMouseLeave={handleScheduleCloseDropdown}
-                            className="absolute left-0 top-full mt-2 w-[310px] rounded-2xl bg-[#FFFDF7] border border-[#DCD4C0] shadow-[0_24px_48px_-14px_rgba(36,59,138,0.18)] p-3 z-50 space-y-1.5"
+                            className="absolute left-0 top-full mt-2 w-[312px] rounded-xl bg-[#FAF7F0] border border-[#DDD4C2] shadow-[0_22px_48px_-16px_rgba(20,21,25,0.2)] p-2.5 z-50 space-y-1"
                           >
                             {item.path === '/books' ? (
                               <>
                                 <button
                                   type="button"
                                   onClick={() => handleNav('/books')}
-                                  className="w-full px-3 py-2.5 rounded-xl hover:bg-[#FAF6EC] text-left flex items-center justify-between transition-colors cursor-pointer group"
+                                  className="w-full px-3 py-2.5 rounded-lg hover:bg-[#FFFFFF] text-left flex items-center justify-between transition-colors cursor-pointer group"
                                 >
                                   <div>
-                                    <p className="text-xs font-semibold text-[#243B8A]">
+                                    <p className="text-xs font-semibold text-[#172C68]">
                                       {lang === 'mr'
                                         ? 'संपूर्ण ग्रंथसूची पहा'
                                         : 'Explore Full Catalogue'}
                                     </p>
-                                    <p className="text-[11px] text-[#57534E]">
+                                    <p className="text-[11px] text-[#6B655D]">
                                       {lang === 'mr'
                                         ? 'सर्व प्रकाशित आवृत्त्या व तपशील'
                                         : 'All published editions & details'}
                                     </p>
                                   </div>
-                                  <ArrowUpRight className="w-4 h-4 text-[#243B8A] opacity-60 group-hover:opacity-100" />
+                                  <ArrowUpRight className="w-4 h-4 text-[#172C68] opacity-60 group-hover:opacity-100" />
                                 </button>
-                                <div className="h-px bg-[#E5DEC9]" />
+                                <div className="h-px bg-[#E4DCCB] mx-2" />
                                 <button
                                   type="button"
                                   onClick={() =>
                                     handleNav('/books/scholar-juice')
                                   }
-                                  className="w-full px-3 py-2 rounded-xl hover:bg-[#FAF6EC] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-lg hover:bg-[#FFFFFF] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
                                 >
-                                  <BookOpen className="w-3.5 h-3.5 text-[#EF6855] shrink-0" />
-                                  <span className="text-xs font-medium text-[#1C1917] truncate">
+                                  <BookOpen className="w-3.5 h-3.5 text-[#C84B31] shrink-0" />
+                                  <span className="text-xs font-medium text-[#141519] truncate">
                                     {lang === 'mr'
                                       ? 'स्कॉलर ज्यूस · जी. के. ऐनापुरे'
                                       : 'Scholar Juice · G. K. Ainapure'}
@@ -518,10 +521,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                                   onClick={() =>
                                     handleNav('/books/dhukyachi-dulai')
                                   }
-                                  className="w-full px-3 py-2 rounded-xl hover:bg-[#FAF6EC] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-lg hover:bg-[#FFFFFF] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
                                 >
                                   <BookOpen className="w-3.5 h-3.5 text-[#174D3A] shrink-0" />
-                                  <span className="text-xs font-medium text-[#1C1917] truncate">
+                                  <span className="text-xs font-medium text-[#141519] truncate">
                                     {lang === 'mr'
                                       ? 'धुक्याची दुलई · अनुरत्न वाघमारे'
                                       : 'Dhukyachi Dulai · Anuratna Waghmare'}
@@ -534,10 +537,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                                       '/books/lokshahimadhye-samajmadhyamancha-vapar'
                                     )
                                   }
-                                  className="w-full px-3 py-2 rounded-xl hover:bg-[#FAF6EC] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-lg hover:bg-[#FFFFFF] text-left flex items-center gap-2.5 transition-colors cursor-pointer"
                                 >
-                                  <BookOpen className="w-3.5 h-3.5 text-[#243B8A] shrink-0" />
-                                  <span className="text-xs font-medium text-[#1C1917] truncate">
+                                  <BookOpen className="w-3.5 h-3.5 text-[#172C68] shrink-0" />
+                                  <span className="text-xs font-medium text-[#141519] truncate">
                                     {lang === 'mr'
                                       ? 'लोकशाहीमध्ये समाजमाध्यमांचा वापर'
                                       : 'Social Media in Democracy'}
@@ -551,51 +554,51 @@ export const Navbar: React.FC<NavbarProps> = ({
                                   onClick={() =>
                                     handleNav('/vachankatta/first-page')
                                   }
-                                  className="w-full px-3 py-2 rounded-xl hover:bg-[#FAF6EC] text-left flex items-center justify-between transition-colors cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-lg hover:bg-[#FFFFFF] text-left flex items-center justify-between transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-2.5">
-                                    <Sparkles className="w-3.5 h-3.5 text-[#EF6855]" />
-                                    <span className="text-xs font-medium text-[#1C1917]">
+                                    <Sparkles className="w-3.5 h-3.5 text-[#C84B31]" />
+                                    <span className="text-xs font-medium text-[#141519]">
                                       {lang === 'mr'
                                         ? 'पहिलं पान · उतारे व PDF'
                                         : 'First Page Excerpts & PDFs'}
                                     </span>
                                   </div>
-                                  <ArrowUpRight className="w-3.5 h-3.5 text-[#57534E]" />
+                                  <ArrowUpRight className="w-3.5 h-3.5 text-[#6B655D]" />
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() =>
                                     handleNav('/vachankatta/articles')
                                   }
-                                  className="w-full px-3 py-2 rounded-xl hover:bg-[#FAF6EC] text-left flex items-center justify-between transition-colors cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-lg hover:bg-[#FFFFFF] text-left flex items-center justify-between transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-2.5">
-                                    <FileText className="w-3.5 h-3.5 text-[#243B8A]" />
-                                    <span className="text-xs font-medium text-[#1C1917]">
+                                    <FileText className="w-3.5 h-3.5 text-[#172C68]" />
+                                    <span className="text-xs font-medium text-[#141519]">
                                       {lang === 'mr'
                                         ? 'संपादकीय लेख'
                                         : 'Editorial Essays'}
                                     </span>
                                   </div>
-                                  <ArrowUpRight className="w-3.5 h-3.5 text-[#57534E]" />
+                                  <ArrowUpRight className="w-3.5 h-3.5 text-[#6B655D]" />
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() =>
                                     handleNav('/vachankatta/reading-lists')
                                   }
-                                  className="w-full px-3 py-2 rounded-xl hover:bg-[#FAF6EC] text-left flex items-center justify-between transition-colors cursor-pointer"
+                                  className="w-full px-3 py-2 rounded-lg hover:bg-[#FFFFFF] text-left flex items-center justify-between transition-colors cursor-pointer"
                                 >
                                   <div className="flex items-center gap-2.5">
                                     <BookOpen className="w-3.5 h-3.5 text-[#174D3A]" />
-                                    <span className="text-xs font-medium text-[#1C1917]">
+                                    <span className="text-xs font-medium text-[#141519]">
                                       {lang === 'mr'
                                         ? 'वाचन याद्या'
                                         : 'Curated Reading Lists'}
                                     </span>
                                   </div>
-                                  <ArrowUpRight className="w-3.5 h-3.5 text-[#57534E]" />
+                                  <ArrowUpRight className="w-3.5 h-3.5 text-[#6B655D]" />
                                 </button>
                               </>
                             )}
@@ -611,21 +614,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                     key={item.path}
                     type="button"
                     onClick={() => handleNav(item.path)}
+                    onMouseEnter={() => onPrefetchRoute?.(item.path)}
+                    onFocus={() => onPrefetchRoute?.(item.path)}
                     aria-current={active ? 'page' : undefined}
-                    className={`relative px-2 xl:px-3 py-1.5 rounded-full text-[12.5px] xl:text-[13.5px] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`relative px-1.5 py-2 text-[13px] xl:text-[13.5px] tracking-[0.01em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       active
-                        ? 'text-[#243B8A] font-semibold bg-[#243B8A]/[0.06]'
-                        : 'text-[#292524] font-medium hover:text-[#243B8A] hover:bg-[#243B8A]/[0.04]'
+                        ? 'text-[#172C68] font-semibold'
+                        : 'text-[#2C2925] font-medium hover:text-[#172C68]'
                     }`}
                   >
                     <span>{item.label}</span>
                     {active && (
                       <motion.span
                         layoutId="akath-active-nav-pill"
-                        className="absolute left-3 right-3 bottom-0.5 h-[2px] rounded-full bg-[#243B8A]"
+                        className="absolute left-1 right-1 bottom-0 h-[1.5px] bg-[#172C68]"
                         transition={{
                           type: 'spring',
-                          stiffness: 400,
+                          stiffness: 420,
                           damping: 34,
                         }}
                       />
@@ -635,73 +640,92 @@ export const Navbar: React.FC<NavbarProps> = ({
               })}
             </nav>
 
-            {/* ZONE 3: Right Utility & Action Cluster (Lightweight Pill Controls) */}
-            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-              {/* Search Trigger */}
+            {/* ZONE 3: Quiet Typographic Utilities + Single Primary Cart Action */}
+            <div className="flex items-center gap-1.5 sm:gap-2.5 xl:gap-3 shrink-0">
+              {/* Quiet Borderless Search Trigger */}
               <button
                 type="button"
                 onClick={onOpenSearch}
                 aria-label={t.nav.searchAria}
                 data-testid="navbar-search-btn"
-                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[38px] sm:min-w-0 px-2.5 py-1.5 rounded-full bg-white/80 hover:bg-[#FAF6EC] border border-[#DCD4C0] hover:border-[#243B8A] text-[#1C1917] text-[12px] font-medium transition-colors shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-0 px-2 py-1.5 rounded-lg hover:bg-[#172C68]/[0.05] text-[#2C2925] hover:text-[#172C68] text-[12.5px] font-medium transition-colors shrink-0 cursor-pointer"
               >
-                <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#243B8A] shrink-0" />
-                <span className="hidden xl:inline max-w-[96px] truncate text-[#57534E]">
+                <Search className="w-4 h-4 text-[#172C68] shrink-0" />
+                <span className="hidden 2xl:inline max-w-[84px] truncate">
                   {t.nav.search}
                 </span>
-                <kbd className="hidden 2xl:inline-block px-1.5 py-0.5 rounded-full text-[9.5px] font-mono bg-[#FAF6EC] border border-[#DCD4C0] text-[#57534E]">
+                <kbd className="hidden 2xl:inline-block text-[10px] font-mono text-[#78716C] opacity-80">
                   ⌘K
                 </kbd>
               </button>
 
-              {/* Language Switcher — Smooth Archival Segmented Toggle */}
+              <span
+                aria-hidden="true"
+                className="hidden sm:block h-4 w-px bg-[#DDD4C2] shrink-0"
+              />
+
+              {/* Minimal Typographic Language Switcher (मराठी / EN) */}
               <div
                 role="group"
                 aria-label={lang === 'mr' ? 'भाषा निवडा' : 'Select language'}
                 data-testid="desktop-lang-switcher"
-                className="hidden sm:inline-flex items-center rounded-lg bg-[#FAF6EC] p-0.5 border border-[#DCD4C0] shrink-0"
+                className="hidden sm:inline-flex items-center gap-1 shrink-0"
               >
                 {(
                   [
                     { code: 'mr', label: 'मराठी' },
                     { code: 'en', label: 'EN' },
                   ] as const
-                ).map((item) => {
+                ).map((item, idx) => {
                   const active = lang === item.code;
                   return (
-                    <button
-                      key={item.code}
-                      type="button"
-                      onClick={() => handleLanguageChange(item.code)}
-                      aria-pressed={active}
-                      data-testid={`lang-btn-${item.code}`}
-                      className={`px-2 py-1 rounded-md text-[11px] font-mono font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                        active
-                          ? 'bg-[#243B8A] text-[#FFFDF7]'
-                          : 'text-[#57534E] hover:text-[#1C1917]'
-                      }`}
-                    >
-                      <span>{item.label}</span>
-                    </button>
+                    <React.Fragment key={item.code}>
+                      {idx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="text-[11px] text-[#B8AE9E] select-none"
+                        >
+                          /
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleLanguageChange(item.code)}
+                        aria-pressed={active}
+                        data-testid={`lang-btn-${item.code}`}
+                        className={`px-1 py-1 text-[11.5px] font-mono transition-colors whitespace-nowrap cursor-pointer ${
+                          active
+                            ? 'text-[#172C68] font-bold underline underline-offset-4 decoration-[1.5px]'
+                            : 'text-[#6B655D] hover:text-[#141519] font-medium'
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                      </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
 
-              {/* Sign In / Auth Pill Button */}
+              <span
+                aria-hidden="true"
+                className="hidden md:block h-4 w-px bg-[#DDD4C2] shrink-0"
+              />
+
+              {/* Clean Unboxed Account / Sign In Controls */}
               {user ? (
-                <div className="hidden md:flex items-center gap-1.5 shrink-0">
+                <div className="hidden md:flex items-center gap-2 shrink-0">
                   {user.role === 'admin' && (
                     <button
                       type="button"
                       data-testid="navbar-admin-link"
                       onClick={() => handleNav('/admin')}
-                      className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-1.5 py-1 text-[12px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         currentPath.startsWith('/admin')
-                          ? 'bg-[#243B8A] text-[#FFFDF7] border-[#243B8A]'
-                          : 'bg-white/80 hover:border-[#243B8A] text-[#243B8A] border-[#DCD4C0]'
+                          ? 'text-[#172C68] font-semibold underline underline-offset-4'
+                          : 'text-[#2C2925] hover:text-[#172C68]'
                       }`}
                     >
-                      <Shield className="w-3.5 h-3.5 shrink-0" />
+                      <Shield className="w-3.5 h-3.5 text-[#172C68] shrink-0" />
                       <span className="hidden xl:inline">
                         {lang === 'mr' ? 'प्रशासक' : 'Admin'}
                       </span>
@@ -713,13 +737,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                       type="button"
                       data-testid="navbar-author-link"
                       onClick={() => handleNav('/author/dashboard')}
-                      className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-1.5 py-1 text-[12px] font-medium inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         currentPath.startsWith('/author')
-                          ? 'bg-[#243B8A] text-[#FFFDF7] border-[#243B8A]'
-                          : 'bg-white/80 hover:border-[#243B8A] text-[#1C1917] border-[#DCD4C0]'
+                          ? 'text-[#172C68] font-semibold underline underline-offset-4'
+                          : 'text-[#2C2925] hover:text-[#172C68]'
                       }`}
                     >
-                      <Feather className="w-3.5 h-3.5 text-[#EF6855] shrink-0" />
+                      <Feather className="w-3.5 h-3.5 text-[#C84B31] shrink-0" />
                       <span className="hidden 2xl:inline">
                         {lang === 'mr' ? 'लेखक दालन' : 'Studio'}
                       </span>
@@ -730,13 +754,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                     type="button"
                     data-testid="navbar-account-btn"
                     onClick={() => handleNav('/account')}
-                    className={`px-2.5 py-1.5 rounded-full text-[11.5px] font-semibold inline-flex items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`px-1.5 py-1 text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       currentPath.startsWith('/account')
-                        ? 'bg-[#243B8A] text-[#FFFDF7] border-[#243B8A]'
-                        : 'bg-white/80 hover:border-[#243B8A] text-[#1C1917] border-[#DCD4C0]'
+                        ? 'text-[#172C68] font-semibold underline underline-offset-4'
+                        : 'text-[#2C2925] hover:text-[#172C68]'
                     }`}
                   >
-                    <User className="w-3.5 h-3.5 text-[#243B8A] shrink-0" />
+                    <User className="w-3.5 h-3.5 text-[#172C68] shrink-0" />
                     <span className="max-w-[76px] truncate">
                       {user.name.split(' ')[0]}
                     </span>
@@ -749,7 +773,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       onClick={() => onLogout()}
                       title={lang === 'mr' ? 'लॉगआउट' : 'Sign Out'}
                       aria-label={lang === 'mr' ? 'लॉगआउट' : 'Sign Out'}
-                      className="p-1.5 rounded-full bg-white/80 hover:bg-[#EF6855] text-[#1C1917] hover:text-[#FFFDF7] border border-[#DCD4C0] transition-colors shrink-0 cursor-pointer"
+                      className="p-1.5 rounded-lg text-[#6B655D] hover:text-[#C84B31] hover:bg-[#C84B31]/10 transition-colors shrink-0 cursor-pointer"
                     >
                       <LogOut className="w-3.5 h-3.5" />
                     </button>
@@ -760,26 +784,30 @@ export const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   data-testid="navbar-signin-btn"
                   onClick={() => handleNav('/login')}
-                  className={`hidden md:inline-flex min-h-[36px] px-3 py-1.5 rounded-full text-[12px] font-medium items-center gap-1.5 border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  onMouseEnter={() => onPrefetchRoute?.('/login')}
+                  onFocus={() => onPrefetchRoute?.('/login')}
+                  className={`hidden md:inline-flex min-h-[36px] px-2 py-1.5 text-[12.5px] font-medium items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     currentPath === '/login' || currentPath === '/register'
-                      ? 'bg-[#1C1917] text-[#FFFDF7] border-[#1C1917]'
-                      : 'bg-white/80 hover:border-[#243B8A] text-[#1C1917] hover:text-[#243B8A] border-[#DCD4C0]'
+                      ? 'text-[#172C68] font-semibold underline underline-offset-4'
+                      : 'text-[#2C2925] hover:text-[#172C68]'
                   }`}
                 >
-                  <User className="w-3.5 h-3.5 text-[#243B8A] shrink-0" />
+                  <User className="w-3.5 h-3.5 text-[#172C68] shrink-0" />
                   <span>{lang === 'mr' ? 'लॉगिन' : 'Sign In'}</span>
                 </button>
               )}
 
-              {/* Cart Button — Lightweight Rounded Pill Primary Button */}
+              {/* Single Primary Action — Cart Button */}
               <button
                 type="button"
                 onClick={() => handleNav('/cart')}
+                onMouseEnter={() => onPrefetchRoute?.('/cart')}
+                onFocus={() => onPrefetchRoute?.('/cart')}
                 aria-label={`${t.nav.cart} (${cartCount})`}
                 data-testid="navbar-cart-btn"
-                className="relative inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[38px] px-3 sm:px-3.5 py-1.5 rounded-full bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-[12px] font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                className="relative inline-flex items-center justify-center gap-1.5 min-h-[40px] sm:min-h-[38px] px-3.5 sm:px-4 py-1.5 rounded-full bg-[#172C68] hover:bg-[#0F1E4A] active:scale-[0.98] text-[#FFFDF7] text-[12px] font-medium transition-[background-color,transform] duration-150 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <ShoppingBag className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#FFD966] shrink-0" />
+                <ShoppingBag className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#E8C56E] shrink-0" />
                 <span className="hidden sm:inline">{t.nav.cart}</span>
                 <motion.span
                   data-testid="navbar-cart-count"
@@ -792,15 +820,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                   transition={{ duration: 0.36, ease: [0.22, 1, 0.36, 1] }}
                   className={`inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold tabular-nums transition-colors ${
                     isCartPopping
-                      ? 'bg-[#EF6855] text-[#FFFDF7]'
-                      : 'bg-[#FFD966] text-[#1C1917]'
+                      ? 'bg-[#C84B31] text-[#FFFDF7]'
+                      : 'bg-[#E8C56E] text-[#141519]'
                   }`}
                 >
                   {cartCount}
                 </motion.span>
               </button>
 
-              {/* Mobile & Tablet Menu Toggle (<lg) with Smooth Icon State Transition */}
+              {/* Mobile & Tablet Menu Toggle (<xl) with Smooth Icon State Transition */}
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen((prev) => !prev)}
@@ -817,10 +845,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                     : 'Open navigation menu'
                 }
                 data-testid="navbar-mobile-menu-btn"
-                className={`lg:hidden inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[38px] sm:min-w-0 px-2.5 py-1.5 rounded-lg border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0 cursor-pointer ${
+                className={`xl:hidden inline-flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] sm:min-h-[38px] sm:min-w-0 px-2.5 py-1.5 rounded-lg border transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0 cursor-pointer ${
                   mobileMenuOpen
-                    ? 'bg-[#1C1917] text-[#FFFDF7] border-[#1C1917]'
-                    : 'bg-[#FAF6EC] border-[#DCD4C0] text-[#1C1917] hover:border-[#243B8A]'
+                    ? 'bg-[#141519] text-[#FFFDF7] border-[#141519]'
+                    : 'bg-[#FFFFFF] border-[#DDD4C2] text-[#141519] hover:border-[#172C68]'
                 }`}
               >
                 <AnimatePresence mode="wait" initial={false}>
@@ -833,7 +861,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                       className="inline-flex items-center justify-center"
                     >
-                      <X className="w-4 h-4 text-[#FFD966]" />
+                      <X className="w-4 h-4 text-[#E8C56E]" />
                     </motion.span>
                   ) : (
                     <motion.span
@@ -844,7 +872,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                       className="inline-flex items-center justify-center"
                     >
-                      <Menu className="w-4 h-4 text-[#243B8A]" />
+                      <Menu className="w-4 h-4 text-[#172C68]" />
                     </motion.span>
                   )}
                 </AnimatePresence>
@@ -856,50 +884,59 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* =================================================================
-              MOBILE & TABLET (<lg) COMPACT SWIPEABLE QUICK-NAV RAIL
+              MOBILE & TABLET (<xl) EDITORIAL SWIPEABLE QUICK-NAV RAIL
               ================================================================= */}
-          <div className="lg:hidden flex items-center justify-between gap-2 py-1.5 border-t border-[#E5DEC9]">
-            {/* Mobile (<sm) Language Switcher */}
-            <div className="flex sm:hidden items-center gap-1 shrink-0">
+          <div className="xl:hidden flex items-center justify-between gap-2.5 py-1.5 border-t border-[#E4DCCB]">
+            {/* Mobile (<sm) Compact Typographic Language Switcher */}
+            <div className="flex sm:hidden items-center gap-1 shrink-0 pr-2 border-r border-[#DDD4C2]">
               <div
                 role="group"
                 aria-label={lang === 'mr' ? 'भाषा निवडा' : 'Select language'}
-                className="inline-flex items-center rounded-lg bg-[#FAF6EC] p-0.5 border border-[#DCD4C0]"
+                className="inline-flex items-center gap-1"
               >
                 {(
                   [
                     { code: 'mr', label: 'मराठी' },
                     { code: 'en', label: 'EN' },
                   ] as const
-                ).map((item) => {
+                ).map((item, idx) => {
                   const active = lang === item.code;
                   return (
-                    <button
-                      key={item.code}
-                      type="button"
-                      onClick={() => handleLanguageChange(item.code)}
-                      aria-pressed={active}
-                      className={`min-h-[30px] px-2 py-1 rounded-md text-[10.5px] font-mono font-bold transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[#243B8A] text-[#FFFDF7]'
-                          : 'text-[#57534E]'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
+                    <React.Fragment key={item.code}>
+                      {idx > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="text-[10.5px] text-[#B8AE9E] select-none"
+                        >
+                          /
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleLanguageChange(item.code)}
+                        aria-pressed={active}
+                        className={`min-h-[30px] px-1 py-0.5 text-[11px] font-mono transition-colors cursor-pointer ${
+                          active
+                            ? 'text-[#172C68] font-bold underline underline-offset-4 decoration-[1.5px]'
+                            : 'text-[#6B655D] font-medium'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    </React.Fragment>
                   );
                 })}
               </div>
             </div>
 
-            {/* Horizontal Swipeable Quick Navigation Links */}
+            {/* Horizontal Swipeable Editorial Navigation Rail (Centered on Tablet md–xl, Zero Overlap) */}
             <nav
               ref={quickNavRef}
               aria-label={
                 lang === 'mr' ? 'द्रुत दुवे' : 'Quick Navigation'
               }
               data-testid="mobile-tablet-quick-nav"
-              className="akath-swipe-rail snap-x snap-mandatory flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5 min-w-0 flex-1 justify-start md:justify-end"
+              className="akath-swipe-rail snap-x snap-mandatory flex items-center gap-3.5 sm:gap-5 md:gap-6 overflow-x-auto no-scrollbar py-0.5 min-w-0 flex-1 justify-start md:justify-center"
             >
               {navItems.map((item) => {
                 const active = isActive(item.path);
@@ -909,10 +946,13 @@ export const Navbar: React.FC<NavbarProps> = ({
                     type="button"
                     data-active-quick-link={active ? 'true' : 'false'}
                     onClick={() => handleNav(item.path)}
-                    className={`snap-center min-h-[34px] px-2.5 py-1 rounded-md text-[11.5px] sm:text-[12px] transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                    onMouseEnter={() => onPrefetchRoute?.(item.path)}
+                    onTouchStart={() => onPrefetchRoute?.(item.path)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`relative snap-center min-h-[34px] px-0.5 py-1 text-[12px] sm:text-[13px] transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
                       active
-                        ? 'bg-[#243B8A] text-[#FFFDF7] border-[#243B8A] font-semibold'
-                        : 'bg-[#FAF6EC] text-[#292524] border-[#E5DEC9] hover:border-[#243B8A]'
+                        ? 'text-[#172C68] border-[#172C68] font-semibold'
+                        : 'text-[#2C2925] border-transparent hover:text-[#172C68] font-medium'
                     }`}
                   >
                     {item.label}
@@ -931,7 +971,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           aria-hidden="true"
           onTouchStart={handleEdgeSwipeStart}
           onTouchEnd={handleEdgeSwipeEnd}
-          className="fixed top-20 right-0 bottom-16 w-3 z-40 lg:hidden touch-pan-y select-none"
+          className="fixed top-20 right-0 bottom-16 w-3 z-40 xl:hidden touch-pan-y select-none"
         />
       )}
 
@@ -946,7 +986,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             key="akath-mobile-drawer-layer"
             data-testid="navbar-mobile-drawer-overlay"
             data-state={mobileMenuOpen ? 'open' : 'closed'}
-            className="fixed inset-0 z-[100] lg:hidden"
+            className="fixed inset-0 z-[100] xl:hidden"
             role="dialog"
             aria-modal="true"
             aria-label={lang === 'mr' ? 'मोबाईल नेव्हिगेशन मेनू' : 'Navigation Menu'}
@@ -1188,4 +1228,4 @@ export const Navbar: React.FC<NavbarProps> = ({
       </AnimatePresence>
     </>
   );
-};
+});

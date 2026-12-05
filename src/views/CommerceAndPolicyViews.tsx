@@ -11,6 +11,7 @@ import {
   OpenFolioIllustration,
   AnimatedTortoiseEmblem,
 } from '../components/SarvamIllustrations';
+import { HalftoneMastheadShell } from '../components/IndianHalftoneArt';
 import { useLanguage } from '../i18n/translations';
 import {
   validateEmail,
@@ -160,32 +161,27 @@ export const CartView: React.FC<CartViewProps> = ({
     .slice(0, 3);
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen py-10 sm:py-14">
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.32 }}
-        className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8"
-      >
-        {/* Page Header */}
-        <div className="pb-6 border-b border-[#E6E1D6] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div className="akath-halftone-paper text-[#181A20] min-h-screen pb-14">
+      {/* Indian Halftone Jatayu Hills Masthead for Cart */}
+      <HalftoneMastheadShell scene="jatayu-hills">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <p className="text-[12px] font-semibold text-[#243B8A] mb-1">
+            <p className="text-[11.5px] font-mono uppercase tracking-[0.16em] font-semibold text-[#8C3D2B] mb-1">
               {lang === 'mr' ? 'अकथ प्रकाशन' : 'Akath Prakashan'} · {t.nav.cart}
             </p>
-            <h1 className="type-page-heading text-[#252832]">{t.cart.title}</h1>
+            <h1 className="type-page-heading text-[#181A20]">{t.cart.title}</h1>
           </div>
 
           {!isEmpty && (
             <div className="flex items-center gap-4 text-[14px]">
-              <span className="font-semibold text-[#525665] tabular-nums">
+              <span className="font-semibold text-[#4E4B45] tabular-nums">
                 {totalCopies} {t.cart.itemCountLabel}
               </span>
               <span aria-hidden="true">·</span>
               <button
                 type="button"
                 onClick={onClearCart}
-                className="text-[#EF6855] hover:underline font-semibold inline-flex items-center gap-1"
+                className="text-[#D9533C] hover:underline font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>{t.cart.clearCart}</span>
@@ -193,6 +189,14 @@ export const CartView: React.FC<CartViewProps> = ({
             </div>
           )}
         </div>
+      </HalftoneMastheadShell>
+
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.32 }}
+        className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 pt-8"
+      >
 
         {/* ===================================================================
             DESIGNED EMPTY CART STATE WITH TORTOISE + FOLIO ILLUSTRATION
@@ -1062,27 +1066,27 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
   }
 
   return (
-    <div className="bg-[#FAF9F6] text-slate-900 min-h-screen py-10 sm:py-14">
-      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="mb-6">
+    <div className="akath-halftone-paper text-[#181A20] min-h-screen pb-14">
+      <HalftoneMastheadShell scene="ranthambore-tiger">
+        <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-2">
           <button
             type="button"
             onClick={() => onNavigate('/cart')}
-            className="inline-flex items-center gap-2 text-[14px] font-semibold text-slate-600 hover:text-slate-900"
+            className="inline-flex items-center gap-2 text-[14px] font-semibold text-[#4E4B45] hover:text-[#1E357A] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{t.checkout.backToCart}</span>
           </button>
+          <h1 className="type-page-heading text-[#181A20]">{t.checkout.title}</h1>
+          <p className="text-[15px] text-[#4E4B45]">{t.checkout.subtitle}</p>
         </div>
+      </HalftoneMastheadShell>
 
+      <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 pt-8">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
           {/* LEFT COLUMN: Single-Column Logical Checkout Form */}
           <div className="lg:col-span-8 space-y-6">
-            <div className="bg-white rounded-3xl border border-slate-200/90 shadow-xs p-4 sm:p-8 lg:p-10">
-              <div className="border-b border-slate-100 pb-5 mb-6">
-                <h1 className="type-page-heading text-slate-900">{t.checkout.title}</h1>
-                <p className="text-[15px] text-slate-600 mt-1">{t.checkout.subtitle}</p>
-              </div>
+            <div className="bg-[#FFFDF9] rounded-3xl border border-[#D8C5A0] shadow-xs p-4 sm:p-8 lg:p-10">
 
               {pendingOrder ? (
                 <div className="space-y-6">
@@ -1719,21 +1723,27 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   };
 
   return (
-    <div className="bg-[#FAF8F3] text-[#121316] min-h-screen py-12 lg:py-16">
+    <div className="akath-halftone-paper text-[#181A20] min-h-screen pb-16">
+      <HalftoneMastheadShell scene="banyan-roots">
+        <div className="max-w-[760px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-2">
+          <p className="text-[11px] font-mono uppercase tracking-[0.16em] font-semibold text-[#8C3D2B]">
+            {lang === 'mr' ? 'अकथ प्रकाशन · प्रेषण माहिती' : 'Akath Prakashan · Dispatch Desk'}
+          </p>
+          <h1 className="type-page-heading text-[#181A20]">
+            {t.trackOrder.title}
+          </h1>
+          <p className="text-[15.5px] text-[#3E3A35]">
+            {t.trackOrder.subtitle}
+          </p>
+        </div>
+      </HalftoneMastheadShell>
+
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.32 }}
-        className="max-w-[760px] mx-auto px-4 sm:px-6 space-y-8"
+        className="max-w-[760px] mx-auto px-4 sm:px-6 pt-8 space-y-8"
       >
-        <div>
-          <h1 className="type-page-heading text-[#121316]">
-            {t.trackOrder.title}
-          </h1>
-          <p className="text-[16px] text-[#52504C] mt-1">
-            {t.trackOrder.subtitle}
-          </p>
-        </div>
 
         <form
           onSubmit={handleLookup}
@@ -1862,18 +1872,28 @@ export const PolicyDocumentView: React.FC<{
   };
 
   return (
-    <div className="bg-[#FAF8F3] text-[#1C1917] min-h-screen py-12 lg:py-16">
-      <div className="max-w-[880px] mx-auto px-4 sm:px-6 space-y-6">
-        {/* Top Back Link & Policy Switcher Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="akath-halftone-paper text-[#1C1917] min-h-screen pb-16">
+      <HalftoneMastheadShell scene="mountain-river-valley">
+        <div className="max-w-[880px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-2">
           <button
             type="button"
             onClick={() => onNavigate('/')}
-            className="inline-flex items-center gap-2 text-[14px] font-semibold text-[#57534E] hover:text-[#243B8A] cursor-pointer"
+            className="inline-flex items-center gap-2 text-[14px] font-semibold text-[#4E4B45] hover:text-[#1E357A] cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>{lang === 'mr' ? 'अकथ प्रकाशन मुख्यपृष्ठ' : 'Back to Akath Prakashan'}</span>
           </button>
+          <p className="text-[11px] font-mono uppercase tracking-[0.16em] font-semibold text-[#8C3D2B]">
+            {lang === 'mr' ? 'अकथ प्रकाशन · वाचक सनद' : 'Akath Prakashan · Reader Charter'}
+          </p>
+          <h1 className="type-page-heading text-[#181A20]">{titles[policyType]}</h1>
+          <p className="text-[15px] text-[#3E3A35] max-w-[64ch]">{subtitles[policyType]}</p>
+        </div>
+      </HalftoneMastheadShell>
+
+      <div className="max-w-[880px] mx-auto px-4 sm:px-6 pt-8 space-y-6">
+        {/* Policy Switcher Tabs */}
+        <div className="flex flex-wrap items-center justify-end gap-4">
 
           <div className="inline-flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-white border border-[#DCD4C0]">
             {(
@@ -1918,9 +1938,9 @@ export const PolicyDocumentView: React.FC<{
               </span>
               <span>EFFECTIVE: 2026 EDITION</span>
             </div>
-            <h1 className="font-serif text-[28px] sm:text-[36px] font-bold text-[#FFFDF7] leading-tight">
+            <h2 className="font-serif text-[24px] sm:text-[30px] font-bold text-[#FFFDF7] leading-tight">
               {titles[policyType]}
-            </h1>
+            </h2>
             <p className="text-[15px] text-[#FFFDF7]/85 max-w-2xl leading-relaxed">
               {subtitles[policyType]}
             </p>

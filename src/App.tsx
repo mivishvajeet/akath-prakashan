@@ -1,4 +1,13 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  useTransition,
+  lazy,
+  Suspense,
+} from 'react';
 import {
   BookRecord,
   AuthorRecord,
@@ -26,39 +35,114 @@ import {
 } from './utils/githubPagesAdapter';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
-import { SearchModal } from './components/SearchModal';
 import { HomeView } from './views/HomeView';
-import {
-  AuthPageView,
-  ReaderAccountView,
-  AuthorPortalView,
-} from './views/AuthAndRoleViews';
-import {
-  BooksCatalogueView,
-  BookDetailView,
-} from './views/BooksAndStoreView';
-import {
-  VachankattaHubView,
-  ArticleDetailView,
-} from './views/VachankattaView';
-import {
-  AuthorsListView,
-  AuthorDetailView,
-  AboutAkathView,
-  SubmitManuscriptView,
-  ContactView,
-} from './views/PublishingHouseViews';
-import {
-  CartView,
-  CheckoutView,
-  OrderTrackingView,
-  PolicyDocumentView,
-} from './views/CommerceAndPolicyViews';
-import {
-  AdminDashboardView,
-  TechnicalAuditView,
-} from './views/AdminAndAuditViews';
 import { authFetch, setAuthSessionTokens } from './utils/authSession';
+
+// Shared dynamic chunk loaders for route-based code splitting + hover/focus prefetching
+const loadSearchModal = () => import('./components/SearchModal');
+const loadAuthAndRoleViews = () => import('./views/AuthAndRoleViews');
+const loadBooksAndStoreView = () => import('./views/BooksAndStoreView');
+const loadVachankattaView = () => import('./views/VachankattaView');
+const loadPublishingHouseViews = () => import('./views/PublishingHouseViews');
+const loadCommerceAndPolicyViews = () => import('./views/CommerceAndPolicyViews');
+const loadAdminAndAuditViews = () => import('./views/AdminAndAuditViews');
+
+const SearchModal = lazy(() =>
+  loadSearchModal().then((m) => ({ default: m.SearchModal }))
+);
+const AuthPageView = lazy(() =>
+  loadAuthAndRoleViews().then((m) => ({ default: m.AuthPageView }))
+);
+const ReaderAccountView = lazy(() =>
+  loadAuthAndRoleViews().then((m) => ({ default: m.ReaderAccountView }))
+);
+const AuthorPortalView = lazy(() =>
+  loadAuthAndRoleViews().then((m) => ({ default: m.AuthorPortalView }))
+);
+const BooksCatalogueView = lazy(() =>
+  loadBooksAndStoreView().then((m) => ({ default: m.BooksCatalogueView }))
+);
+const BookDetailView = lazy(() =>
+  loadBooksAndStoreView().then((m) => ({ default: m.BookDetailView }))
+);
+const VachankattaHubView = lazy(() =>
+  loadVachankattaView().then((m) => ({ default: m.VachankattaHubView }))
+);
+const ArticleDetailView = lazy(() =>
+  loadVachankattaView().then((m) => ({ default: m.ArticleDetailView }))
+);
+const AuthorsListView = lazy(() =>
+  loadPublishingHouseViews().then((m) => ({ default: m.AuthorsListView }))
+);
+const AuthorDetailView = lazy(() =>
+  loadPublishingHouseViews().then((m) => ({ default: m.AuthorDetailView }))
+);
+const AboutAkathView = lazy(() =>
+  loadPublishingHouseViews().then((m) => ({ default: m.AboutAkathView }))
+);
+const SubmitManuscriptView = lazy(() =>
+  loadPublishingHouseViews().then((m) => ({ default: m.SubmitManuscriptView }))
+);
+const ContactView = lazy(() =>
+  loadPublishingHouseViews().then((m) => ({ default: m.ContactView }))
+);
+const CartView = lazy(() =>
+  loadCommerceAndPolicyViews().then((m) => ({ default: m.CartView }))
+);
+const CheckoutView = lazy(() =>
+  loadCommerceAndPolicyViews().then((m) => ({ default: m.CheckoutView }))
+);
+const OrderTrackingView = lazy(() =>
+  loadCommerceAndPolicyViews().then((m) => ({ default: m.OrderTrackingView }))
+);
+const PolicyDocumentView = lazy(() =>
+  loadCommerceAndPolicyViews().then((m) => ({ default: m.PolicyDocumentView }))
+);
+const AdminDashboardView = lazy(() =>
+  loadAdminAndAuditViews().then((m) => ({ default: m.AdminDashboardView }))
+);
+const TechnicalAuditView = lazy(() =>
+  loadAdminAndAuditViews().then((m) => ({ default: m.TechnicalAuditView }))
+);
+
+function prefetchRouteChunk(path: string) {
+  const clean = normalizeAppRoutePath((path || '/').split('?')[0]);
+  if (clean === '/' || clean === '') return;
+  if (clean.startsWith('/books')) {
+    void loadBooksAndStoreView();
+  } else if (clean.startsWith('/vachankatta')) {
+    void loadVachankattaView();
+  } else if (
+    clean.startsWith('/authors') ||
+    clean === '/about' ||
+    clean === '/submit-manuscript' ||
+    clean === '/contact'
+  ) {
+    void loadPublishingHouseViews();
+  } else if (
+    clean === '/cart' ||
+    clean === '/checkout' ||
+    clean === '/track-order' ||
+    clean.startsWith('/policies/') ||
+    clean === '/privacy' ||
+    clean === '/terms' ||
+    clean === '/shipping-returns'
+  ) {
+    void loadCommerceAndPolicyViews();
+  } else if (clean.startsWith('/admin') || clean === '/audit') {
+    void loadAdminAndAuditViews();
+  } else if (
+    clean === '/login' ||
+    clean === '/register' ||
+    clean === '/forgot-password' ||
+    clean === '/reset-password' ||
+    clean === '/verify-email' ||
+    clean.startsWith('/account') ||
+    clean.startsWith('/author')
+  ) {
+    void loadAuthAndRoleViews();
+  }
+}
 
 
 const CART_STORAGE_KEY = 'akath_cart_v1';
@@ -127,6 +211,12 @@ export default function App() {
   const [loadingQuote, setLoadingQuote] = useState(false);
   const [recentlyAddedBookId, setRecentlyAddedBookId] = useState<string | null>(null);
   const [isImmersiveNavHidden, setIsImmersiveNavHidden] = useState(false);
+  const [isRoutePending, startRouteTransition] = useTransition();
+
+  const currentPathRef = useRef(currentPath);
+  currentPathRef.current = currentPath;
+  const scrollPositionsRef = useRef<Map<string, number>>(new Map());
+  const addedToastTimerRef = useRef<number | null>(null);
 
   // Sync HTML lang attribute and localStorage when language changes
   const setLang = useCallback((nextLang: AppLanguage) => {
@@ -143,10 +233,18 @@ export default function App() {
     document.documentElement.lang = lang;
   }, [lang]);
 
-  // History popstate listener
+  // History popstate listener with smooth scroll-position restoration
   useEffect(() => {
     const onPopState = () => {
-      setCurrentPath(normalizeAppRoutePath(window.location.pathname));
+      const nextRoute = normalizeAppRoutePath(window.location.pathname);
+      startRouteTransition(() => {
+        setCurrentPath(nextRoute);
+        setIsImmersiveNavHidden(false);
+      });
+      const savedY = scrollPositionsRef.current.get(nextRoute) ?? 0;
+      window.requestAnimationFrame(() => {
+        window.scrollTo({ top: savedY, behavior: 'auto' });
+      });
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -155,6 +253,9 @@ export default function App() {
   const navigate = useCallback((path: string) => {
     const [rawPathname, queryPart] = (path || '/').split('?');
     const normalizedRoute = normalizeAppRoutePath(rawPathname);
+    // Preserve current scroll position for back/forward navigation
+    scrollPositionsRef.current.set(currentPathRef.current, window.scrollY || 0);
+
     const base = getGitHubPagesBasePath();
     const fullPathname =
       base && normalizedRoute === '/'
@@ -164,9 +265,20 @@ export default function App() {
           : normalizedRoute;
     const fullHistoryUrl = queryPart ? `${fullPathname}?${queryPart}` : fullPathname;
     window.history.pushState({}, '', fullHistoryUrl);
-    setCurrentPath(normalizedRoute);
-    setIsImmersiveNavHidden(false);
+    startRouteTransition(() => {
+      setCurrentPath(normalizedRoute);
+      setIsImmersiveNavHidden(false);
+    });
     window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  const handleOpenSearch = useCallback(() => {
+    void loadSearchModal();
+    setSearchOpen(true);
+  }, []);
+
+  const handleCloseSearch = useCallback(() => {
+    setSearchOpen(false);
   }, []);
 
   // Fetch initial publishing bootstrap data
@@ -372,6 +484,12 @@ export default function App() {
       });
     }
 
+    // Skip redundant /api/cart/quote network request when cart is empty (0ms client quote already set)
+    if (cartItems.length === 0) {
+      setLoadingQuote(false);
+      return;
+    }
+
     let cancelled = false;
     const syncCartQuote = async () => {
       setLoadingQuote(true);
@@ -396,7 +514,7 @@ export default function App() {
     };
   }, [cartItems, lang, books, authors]);
 
-  // Add to cart (merges quantities if already present, respects available stock)
+  // Add to cart (merges quantities if already present, respects available stock, cancels stale toast timer)
   const handleAddToCart = useCallback(
     (bookId: string, addQty = 1) => {
       const qtyToAdd = Math.max(1, Math.floor(addQty));
@@ -416,11 +534,20 @@ export default function App() {
       });
 
       setRecentlyAddedBookId(bookId);
-      setTimeout(() => {
+      if (addedToastTimerRef.current !== null) {
+        window.clearTimeout(addedToastTimerRef.current);
+      }
+      addedToastTimerRef.current = window.setTimeout(() => {
+        addedToastTimerRef.current = null;
         setRecentlyAddedBookId((curr) => (curr === bookId ? null : curr));
       }, 4200);
     },
     [books]
+  );
+
+  const handleAddSingleToCart = useCallback(
+    (bookId: string) => handleAddToCart(bookId, 1),
+    [handleAddToCart]
   );
 
   // Update quantity in cart (strictly >= 1; removal uses handleRemoveCartItem)
@@ -548,25 +675,28 @@ export default function App() {
     return { ok: true, order: data.order as OrderRecord };
   };
 
-  // Newsletter subscription handler
-  const handleSubscribeNewsletter = async (email: string, name?: string) => {
-    const res = await fetch('/api/newsletter/subscribe', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        email,
-        name,
-        consentConfirmed: true,
-        source: currentPath,
-        lang,
-      }),
-    });
-    const data = await res.json();
-    return {
-      ok: res.ok,
-      message: data.message || data.error || '',
-    };
-  };
+  // Memoized Newsletter subscription handler (preserves React.memo on Footer)
+  const handleSubscribeNewsletter = useCallback(
+    async (email: string, name?: string) => {
+      const res = await fetch('/api/newsletter/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email,
+          name,
+          consentConfirmed: true,
+          source: currentPathRef.current,
+          lang,
+        }),
+      });
+      const data = await res.json();
+      return {
+        ok: res.ok,
+        message: data.message || data.error || '',
+      };
+    },
+    [lang]
+  );
 
   // Manuscript submission handler
   const handleSubmitManuscript = async (payload: Record<string, unknown>) => {
@@ -743,7 +873,7 @@ export default function App() {
           articles={articles}
           excerpts={excerpts}
           onNavigate={navigate}
-          onAddToCart={(id) => handleAddToCart(id, 1)}
+          onAddToCart={handleAddSingleToCart}
           recentlyAddedBookId={recentlyAddedBookId}
         />
       );
@@ -938,20 +1068,34 @@ export default function App() {
     );
   };
 
+  const languageContextValue = useMemo(
+    () => ({
+      lang,
+      setLang,
+      t: TRANSLATIONS[lang],
+    }),
+    [lang, setLang]
+  );
+
   return (
-    <LanguageContext.Provider
-      value={{
-        lang,
-        setLang,
-        t: TRANSLATIONS[lang],
-      }}
-    >
-      <div className="min-h-screen flex flex-col bg-[#FFFDF7] text-[#252832]">
+    <LanguageContext.Provider value={languageContextValue}>
+      <div className="min-h-screen flex flex-col bg-[#FAF7F0] text-[#1C1917]">
+        {/* Subtle 2px Editorial Progress Hairline During On-Demand Chunk Transitions */}
+        {isRoutePending && (
+          <div
+            aria-hidden="true"
+            className="fixed top-0 inset-x-0 h-[2px] z-[120] bg-[#172C68]/20 overflow-hidden pointer-events-none"
+          >
+            <div className="h-full w-1/3 bg-[#172C68] akath-route-progress" />
+          </div>
+        )}
+
         <Navbar
           currentPath={currentPath}
           onNavigate={navigate}
+          onPrefetchRoute={prefetchRouteChunk}
           cartCount={totalCartCount}
-          onOpenSearch={() => setSearchOpen(true)}
+          onOpenSearch={handleOpenSearch}
           user={authUser}
           onLogout={handleLogout}
           onQuickPersonaSwitch={handleQuickPersonaSwitch}
@@ -959,7 +1103,18 @@ export default function App() {
         />
 
         <main id="main-content" className="flex-1">
-          {renderMainView()}
+          <Suspense
+            fallback={
+              <div
+                aria-busy="true"
+                className="min-h-[60vh] bg-[#FAF7F0] flex items-center justify-center"
+              >
+                <span className="h-5 w-5 rounded-full border-2 border-[#172C68]/25 border-t-[#172C68] animate-spin" />
+              </div>
+            }
+          >
+            {renderMainView()}
+          </Suspense>
         </main>
 
         <Footer
@@ -967,14 +1122,18 @@ export default function App() {
           onSubscribeNewsletter={handleSubscribeNewsletter}
         />
 
-        <SearchModal
-          isOpen={searchOpen}
-          onClose={() => setSearchOpen(false)}
-          books={books}
-          authors={authors}
-          articles={articles}
-          onNavigate={navigate}
-        />
+        {searchOpen && (
+          <Suspense fallback={null}>
+            <SearchModal
+              isOpen={searchOpen}
+              onClose={handleCloseSearch}
+              books={books}
+              authors={authors}
+              articles={articles}
+              onNavigate={navigate}
+            />
+          </Suspense>
+        )}
 
         {/* Interactive Added-to-Bag Floating Mini-Cart Notification Bar */}
         {recentlyAddedBookId && currentPath !== '/cart' && currentPath !== '/checkout' && (() => {

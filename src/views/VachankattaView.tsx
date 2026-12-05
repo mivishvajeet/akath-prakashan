@@ -19,6 +19,7 @@ import {
   AnimatedTortoiseEmblem,
   ArchitecturalDivider,
 } from '../components/SarvamIllustrations';
+import { HalftoneMastheadShell } from '../components/IndianHalftoneArt';
 import { useLanguage } from '../i18n/translations';
 import {
   ArrowLeft,
@@ -116,27 +117,27 @@ export const VachankattaHubView: React.FC<VachankattaHubViewProps> = ({
       : articles.filter((a) => a.categorySlug === activeSubRoute);
 
   return (
-    <div className="bg-[#FFFDF7] text-[#252832] min-h-screen">
-      {/* Editorial Masthead */}
-      <section className="bg-white border-b border-[#E6DFCE] sarvam-aura">
+    <div className="akath-halftone-paper text-[#181A20] min-h-screen">
+      {/* Indian Halftone Misty Hills Village Masthead */}
+      <HalftoneMastheadShell scene="misty-hills-village">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35 }}
           className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-14"
         >
-          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#243B8A] mb-1.5">
-            <span className="font-mono px-1.5 py-0.5 rounded bg-[#FFD966]/65 text-[#252832] font-bold">01</span>
+          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#7D3A2A] mb-1.5">
+            <span className="font-mono">01</span>
             <span aria-hidden="true">·</span>
             <span>{t.vachankatta.eyebrow}</span>
           </div>
-          <h1 className="type-page-heading text-[#252832]">{t.vachankatta.title}</h1>
-          <p className="mt-2.5 prose-marathi text-[#5A5F72] max-w-[64ch]">
+          <h1 className="type-page-heading text-[#181A20]">{t.vachankatta.title}</h1>
+          <p className="mt-2.5 prose-marathi text-[#3C3833] max-w-[64ch]">
             {t.vachankatta.subtitle}
           </p>
 
           {/* Segmented Editorial Section Controls with Layout Pill */}
-          <div className="mt-7 inline-flex items-center gap-1 p-1 rounded-xl bg-[#F7F3E8] border border-[#E6DFCE] overflow-x-auto max-w-full">
+          <div className="mt-7 inline-flex items-center gap-1 p-1 rounded-xl bg-[#FFFDF9]/95 border border-[#E3DAC6] overflow-x-auto max-w-full">
             {tabs.map((tab) => {
               const active = activeSubRoute === tab.slug;
               return (
@@ -144,10 +145,10 @@ export const VachankattaHubView: React.FC<VachankattaHubViewProps> = ({
                   key={tab.slug}
                   type="button"
                   onClick={() => onNavigate(tab.path)}
-                  className={`relative px-4 py-2 rounded-lg text-[14px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  className={`relative px-4 py-2 rounded-lg text-[14px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
-                      ? 'text-[#252832]'
-                      : 'text-[#5A5F72] hover:text-[#252832]'
+                      ? 'text-[#181A20]'
+                      : 'text-[#4E4B45] hover:text-[#181A20]'
                   }`}
                 >
                   {active && (
@@ -163,7 +164,7 @@ export const VachankattaHubView: React.FC<VachankattaHubViewProps> = ({
             })}
           </div>
         </motion.div>
-      </section>
+      </HalftoneMastheadShell>
 
       <div className="max-w-[1240px] mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-16">
         {/* ===================================================================
@@ -1002,7 +1003,7 @@ export const ArticleDetailView: React.FC<ArticleDetailViewProps> = ({
           '--dynamic-marathi-lh': String(dynamicLineHeight),
         } as React.CSSProperties
       }
-      className="bg-[#FFFDF7] text-[#252832] min-h-screen relative transition-colors duration-300"
+      className="akath-halftone-paper text-[#181A20] min-h-screen relative transition-colors duration-300"
     >
       {/* Top 2px Reading Progress Hairline */}
       <div

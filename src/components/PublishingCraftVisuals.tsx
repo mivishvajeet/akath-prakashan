@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 
 interface CapabilitySpecimenPlateProps {
@@ -11,9 +11,9 @@ interface CapabilitySpecimenPlateProps {
 }
 
 /**
- * Interactive Frosted Atelier Specimen Showcase for "01 · WHAT WE DO"
+ * Interactive Printmaker Specimen Showcase for "01 · WHAT WE DO"
  * Renders crisp architectural/editorial SVG scenes alongside the active editorial
- * narrative inside a cohesive frosted-glass landscape showcase.
+ * narrative with off-screen animation pausing for 60fps scroll performance.
  */
 export const CapabilitySpecimenPlate: React.FC<CapabilitySpecimenPlateProps> = React.memo(({
   activeIndex,
@@ -26,17 +26,35 @@ export const CapabilitySpecimenPlate: React.FC<CapabilitySpecimenPlateProps> = R
   const plateNumbers = ['FIG. 01.1', 'FIG. 01.2', 'FIG. 01.3', 'FIG. 01.4'];
   const plateNumber = plateNumbers[activeIndex] || 'FIG. 01.1';
   const progressPercent = ((activeIndex + 1) / 4) * 100;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.some((e) => e.isIntersecting);
+        node.classList.toggle('akath-stage-paused', !visible);
+      },
+      { rootMargin: '120px 0px', threshold: 0.05 }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   return (
-    <div className="relative w-full flex flex-col justify-between rounded-3xl bg-white/96 border border-[#DCD4C0]/85 shadow-[0_24px_64px_-26px_rgba(36,59,138,0.2)] px-4 py-4 sm:px-7 sm:py-6 overflow-hidden">
+    <div
+      ref={containerRef}
+      className="relative w-full flex flex-col justify-between rounded-3xl bg-[#FFFDF9] border border-[#E3DAC6] shadow-[0_20px_50px_-28px_rgba(30,53,122,0.18)] px-4 py-4 sm:px-7 sm:py-6 overflow-hidden"
+    >
       {/* Subtle Concentric Blueprint Halo */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -right-24 -top-24 w-72 h-72 rounded-full border border-[#243B8A]/12"
+        className="pointer-events-none absolute -right-24 -top-24 w-72 h-72 rounded-full border border-[#1E357A]/10"
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -right-14 -top-14 w-52 h-52 rounded-full border border-dashed border-[#C89D54]/28"
+        className="pointer-events-none absolute -right-14 -top-14 w-52 h-52 rounded-full border border-dashed border-[#C89D54]/30"
       />
 
       {/* Smooth Stage Progress Track */}
@@ -177,17 +195,19 @@ export const CapabilitySpecimenPlate: React.FC<CapabilitySpecimenPlateProps> = R
                 </text>
 
                 {/* Brass Fountain Nib Gliding Diagonal */}
-                <g transform="translate(268, 128) rotate(32)">
-                  <path
-                    d="M22 0 L44 52 L32 82 L12 82 L0 52 Z"
-                    fill="#FFD966"
-                    stroke="#1C1917"
-                    strokeWidth="1.6"
-                    strokeLinejoin="round"
-                  />
-                  <line x1="22" y1="0" x2="22" y2="44" stroke="#1C1917" strokeWidth="1.4" />
-                  <circle cx="22" cy="46" r="3.2" fill="#243B8A" />
-                  <rect x="8" y="82" width="28" height="44" fill="#243B8A" stroke="#1C1917" strokeWidth="1.5" />
+                <g className="akath-stage-quill">
+                  <g transform="translate(268, 128) rotate(32)">
+                    <path
+                      d="M22 0 L44 52 L32 82 L12 82 L0 52 Z"
+                      fill="#FFD966"
+                      stroke="#1C1917"
+                      strokeWidth="1.6"
+                      strokeLinejoin="round"
+                    />
+                    <line x1="22" y1="0" x2="22" y2="44" stroke="#1C1917" strokeWidth="1.4" />
+                    <circle cx="22" cy="46" r="3.2" fill="#243B8A" />
+                    <rect x="8" y="82" width="28" height="44" fill="#243B8A" stroke="#1C1917" strokeWidth="1.5" />
+                  </g>
                 </g>
 
                 {/* Structural Story Arc Curve Below */}
@@ -195,7 +215,7 @@ export const CapabilitySpecimenPlate: React.FC<CapabilitySpecimenPlateProps> = R
                   d="M46 218 Q 108 164 178 212"
                   stroke="#174D3A"
                   strokeWidth="1.4"
-                  strokeDasharray="4 3"
+                  className="akath-stage-flow-line"
                 />
                 <circle cx="46" cy="218" r="4" fill="#EF6855" />
                 <circle cx="178" cy="212" r="4" fill="#174D3A" />
@@ -263,28 +283,32 @@ export const CapabilitySpecimenPlate: React.FC<CapabilitySpecimenPlateProps> = R
                 <line x1="96" y1="176" x2="268" y2="176" stroke="#1C1917" strokeOpacity="0.72" strokeWidth="1.7" />
 
                 {/* Proofreader Checkmark Stamp */}
-                <circle cx="118" cy="216" r="14" fill="#FFD966" stroke="#1C1917" strokeWidth="1.3" />
-                <path d="M111 216 L116 221 L125 211" stroke="#174D3A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <g className="akath-stage-proof-mark">
+                  <circle cx="118" cy="216" r="14" fill="#FFD966" stroke="#1C1917" strokeWidth="1.3" />
+                  <path d="M111 216 L116 221 L125 211" stroke="#174D3A" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                </g>
                 <text x="142" y="220" fill="#174D3A" fontSize="10" fontFamily="monospace" fontWeight="700">
                   STET · APPROVED
                 </text>
 
                 {/* Editorial Inspection Loupe Overlapping Right Margin */}
-                <g transform="translate(244, 118)">
-                  <circle cx="48" cy="48" r="42" fill="#FAF6EC" fillOpacity="0.88" stroke="#243B8A" strokeWidth="2.2" />
-                  <circle cx="48" cy="48" r="33" stroke="#C89D54" strokeWidth="1" strokeDasharray="2 3" />
-                  <text
-                    x="48"
-                    y="55"
-                    textAnchor="middle"
-                    fill="#243B8A"
-                    fontSize="26"
-                    fontFamily="Noto Serif Devanagari, serif"
-                    fontWeight="700"
-                  >
-                    कथ
-                  </text>
-                  <line x1="78" y1="78" x2="108" y2="108" stroke="#1C1917" strokeWidth="5" strokeLinecap="round" />
+                <g className="akath-stage-loupe">
+                  <g transform="translate(244, 118)">
+                    <circle cx="48" cy="48" r="42" fill="#FAF6EC" fillOpacity="0.88" stroke="#243B8A" strokeWidth="2.2" />
+                    <circle cx="48" cy="48" r="33" stroke="#C89D54" strokeWidth="1" strokeDasharray="2 3" />
+                    <text
+                      x="48"
+                      y="55"
+                      textAnchor="middle"
+                      fill="#243B8A"
+                      fontSize="26"
+                      fontFamily="Noto Serif Devanagari, serif"
+                      fontWeight="700"
+                    >
+                      कथ
+                    </text>
+                    <line x1="78" y1="78" x2="108" y2="108" stroke="#1C1917" strokeWidth="5" strokeLinecap="round" />
+                  </g>
                 </g>
               </svg>
             )}
@@ -434,31 +458,33 @@ export const CapabilitySpecimenPlate: React.FC<CapabilitySpecimenPlateProps> = R
                 <circle cx="189" cy="144" r="6" fill="#FFD966" />
 
                 {/* Standing Front-Facing Finished Book */}
-                <rect x="218" y="82" width="108" height="142" fill="#FFFDF7" stroke="#1C1917" strokeWidth="1.6" />
-                <rect x="230" y="94" width="84" height="72" fill="#FFD966" fillOpacity="0.45" stroke="#243B8A" strokeWidth="1.1" />
-                <text
-                  x="272"
-                  y="134"
-                  textAnchor="middle"
-                  fill="#243B8A"
-                  fontSize="18"
-                  fontFamily="Noto Serif Devanagari, serif"
-                  fontWeight="700"
-                >
-                  अकथ
-                </text>
-                {/* ISBN Barcode Mark */}
-                <rect x="234" y="180" width="80" height="24" fill="#FAF6EC" stroke="#DCD4C0" />
-                <text x="274" y="196" textAnchor="middle" fill="#1C1917" fontSize="9.5" fontFamily="monospace" fontWeight="700">
-                  ISBN-13 · INDIA
-                </text>
+                <g className="akath-stage-stamp">
+                  <rect x="218" y="82" width="108" height="142" fill="#FFFDF7" stroke="#1C1917" strokeWidth="1.6" />
+                  <rect x="230" y="94" width="84" height="72" fill="#FFD966" fillOpacity="0.45" stroke="#243B8A" strokeWidth="1.1" />
+                  <text
+                    x="272"
+                    y="134"
+                    textAnchor="middle"
+                    fill="#243B8A"
+                    fontSize="18"
+                    fontFamily="Noto Serif Devanagari, serif"
+                    fontWeight="700"
+                  >
+                    अकथ
+                  </text>
+                  {/* ISBN Barcode Mark */}
+                  <rect x="234" y="180" width="80" height="24" fill="#FAF6EC" stroke="#DCD4C0" />
+                  <text x="274" y="196" textAnchor="middle" fill="#1C1917" fontSize="9.5" fontFamily="monospace" fontWeight="700">
+                    ISBN-13 · INDIA
+                  </text>
+                </g>
 
                 {/* Reader Distribution Trajectory Arc */}
                 <path
                   d="M146 62 Q 214 14 294 70"
                   stroke="#243B8A"
                   strokeWidth="1.4"
-                  strokeDasharray="4 3"
+                  className="akath-stage-flow-line"
                 />
                 <polygon points="296,72 287,69 292,62" fill="#EF6855" />
               </svg>
