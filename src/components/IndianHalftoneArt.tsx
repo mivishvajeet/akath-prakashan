@@ -281,17 +281,23 @@ export const HalftoneBackdropPlate: React.FC<HalftoneBackdropPlateProps> = memo(
   const urls = buildHalftoneUrls(meta.baseName);
   const lqip = HALFTONE_LQIP[meta.baseName];
   const resolvedPos = objectPosition || meta.objectPosition;
+  const resolveUrl = (rel: string) => resolvePublicAssetUrl(rel) || rel;
+  const crispAvifSrc = resolveUrl(`/assets/halftone/${meta.baseName}.avif`);
+  const crispWebpSrc = resolveUrl(`/assets/halftone/${meta.baseName}.webp`);
+  const effectiveSizes = priority ? '100vw' : sizes;
+  const effectiveAvifSet = priority ? `${crispAvifSrc} 1440w` : urls.avifSrcSet;
+  const effectiveWebpSet = priority ? `${crispWebpSrc} 1440w` : urls.webpSrcSet;
 
   return (
     <div
       aria-hidden="true"
       className={`pointer-events-none absolute inset-0 overflow-hidden select-none ${className}`}
       style={{
-        background: meta.fallbackGradient,
+        background: failed || !loaded ? meta.fallbackGradient : 'transparent',
       }}
     >
-      {/* 0ms Inline LQIP Blur-Up Underlay (Prevents blank flash before crisp AVIF arrives) */}
-      {lqip && !loaded && (
+      {/* 0ms Inline LQIP Blur-Up Underlay (Only for deferred off-screen plates) */}
+      {!priority && lqip && !loaded && (
         <div
           className={`absolute inset-0 scale-105 bg-cover bg-no-repeat ${opacityClass}`}
           style={{
@@ -304,10 +310,10 @@ export const HalftoneBackdropPlate: React.FC<HalftoneBackdropPlateProps> = memo(
 
       {!failed && (
         <picture className="block w-full h-full">
-          <source type="image/avif" srcSet={urls.avifSrcSet} sizes={sizes} />
-          <source type="image/webp" srcSet={urls.webpSrcSet} sizes={sizes} />
+          <source type="image/avif" srcSet={effectiveAvifSet} sizes={effectiveSizes} />
+          <source type="image/webp" srcSet={effectiveWebpSet} sizes={effectiveSizes} />
           <img
-            src={urls.fallbackSrc}
+            src={priority ? crispWebpSrc : urls.fallbackSrc}
             alt={isMr ? meta.altMr : meta.altEn}
             width={1440}
             height={810}

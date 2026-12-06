@@ -13,9 +13,13 @@ import {
   ChevronRight,
   Pause,
   Play,
-  Eye,
 } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import {
+  motion,
+  useReducedMotion,
+  useScroll,
+  useTransform,
+} from 'motion/react';
 import {
   BookRecord,
   AuthorRecord,
@@ -24,15 +28,11 @@ import {
 } from '../types/publishing';
 import { BookCoverArt } from '../components/BookCoverArt';
 import { AnimatedTortoiseEmblem } from '../components/SarvamIllustrations';
-import { HeroInteractiveBookPlinth } from '../components/HeroInteractiveShowcase';
 import {
   CapabilitySpecimenPlate,
   JourneyStageGlyph,
 } from '../components/PublishingCraftVisuals';
-import {
-  RotatingBookOrbitStage,
-  AuthorStudioExperience,
-} from '../components/AtmosphericOrbitBackdrop';
+import { RotatingBookOrbitStage } from '../components/AtmosphericOrbitBackdrop';
 import {
   HalftoneBackdropPlate,
   HalftonePrintCardImage,
@@ -214,35 +214,71 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     },
   };
 
-  const heroHairlineItem = {
-    hidden: prefersReducedMotion
-      ? { opacity: 1, scaleX: 1 }
-      : { opacity: 0, scaleX: 0.35 },
-    visible: {
-      opacity: 1,
-      scaleX: 1,
-      transition: {
-        duration: prefersReducedMotion ? 0 : 0.45,
-        ease: [0.22, 1, 0.36, 1] as const,
-      },
-    },
-  };
-
   const [selectedBookId, setSelectedBookId] = useState<string>(
     books[0]?.id || 'book-scholar-juice'
   );
   const [previewBookId, setPreviewBookId] = useState<string | null>(null);
-  const [showFullSpread, setShowFullSpread] = useState<boolean>(false);
   const [activeBookRailIndex, setActiveBookRailIndex] = useState<number>(0);
   const [activeCapabilityIdx, setActiveCapabilityIdx] = useState<number>(0);
   const [activeJourneyIdx, setActiveJourneyIdx] = useState<number>(0);
   const [isJourneyAuto, setIsJourneyAuto] = useState<boolean>(true);
   const [isJourneyHovered, setIsJourneyHovered] = useState<boolean>(false);
   const [isJourneyVisible, setIsJourneyVisible] = useState<boolean>(false);
+  const [isHeroVisible, setIsHeroVisible] = useState<boolean>(true);
+  const [isHeroStageHovered, setIsHeroStageHovered] = useState<boolean>(false);
 
+  const heroSectionRef = useRef<HTMLElement | null>(null);
   const catalogRailRef = useRef<HTMLDivElement | null>(null);
   const catalogScrollRafRef = useRef<number | null>(null);
   const journeySectionRef = useRef<HTMLElement | null>(null);
+
+  const { scrollYProgress: heroScrollProgress } = useScroll({
+    target: heroSectionRef,
+    offset: ['start start', 'end start'],
+  });
+  const heroBgParallaxY = useTransform(
+    heroScrollProgress,
+    [0, 1],
+    prefersReducedMotion ? [0, 0] : [0, 22]
+  );
+  const heroBooksParallaxY = useTransform(
+    heroScrollProgress,
+    [0, 1],
+    prefersReducedMotion ? [0, 0] : [0, -10]
+  );
+
+  useEffect(() => {
+    const heroNode = heroSectionRef.current;
+    if (!heroNode || typeof IntersectionObserver === 'undefined') return;
+    const heroObserver = new IntersectionObserver(
+      (entries) => {
+        setIsHeroVisible(entries.some((e) => e.isIntersecting));
+      },
+      { threshold: 0.05 }
+    );
+    heroObserver.observe(heroNode);
+    return () => heroObserver.disconnect();
+  }, []);
+
+  // Gentle auto-cycling of the 3-book stage while visible and not hovered
+  useEffect(() => {
+    if (
+      !isHeroVisible ||
+      isHeroStageHovered ||
+      prefersReducedMotion ||
+      books.length < 2
+    ) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setSelectedBookId((prev) => {
+        const idx = books.findIndex((b) => b.id === prev);
+        const nextIdx = (idx + 1 + books.length) % books.length;
+        return books[nextIdx]?.id || prev;
+      });
+    }, 5500);
+    return () => window.clearInterval(timer);
+  }, [isHeroVisible, isHeroStageHovered, prefersReducedMotion, books]);
 
   // Pause How We Publish auto-progression when scrolled out of viewport
   useEffect(() => {
@@ -328,7 +364,6 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
     ? BOOK_ENGLISH_META[activeHeroBook.id]
     : undefined;
 
-  const secondaryBooks = books.filter((b) => b.id !== activeHeroBook?.id);
   const featuredExcerpt = excerpts[0];
   const featuredArticle = articles[0];
   const previewBook = previewBookId
@@ -353,91 +388,119 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
       className="relative text-[#1C1917] w-full max-w-[100vw] overflow-x-hidden"
     >
       {/* =====================================================================
-          1. HERO — UNBOXED EDITORIAL TYPOGRAPHY IN OPEN SANDSTONE ARCHWAY SKY
+          1. HERO — INSTITUTIONAL PUBLISHING HOUSE EDITION + ANIMATED STAGE
           ===================================================================== */}
       <section
+        ref={heroSectionRef}
         data-testid="home-publishing-hero"
-        className="akath-io-section is-visible relative z-10 w-full overflow-hidden border-b border-[#E4DCCB] bg-[#FAF7F0] pb-14 sm:pb-18 lg:pb-22"
+        className="akath-io-section is-visible relative z-10 w-full overflow-hidden border-b border-[#E4DCCB] bg-[#FAF7F0] pb-14 sm:pb-16 lg:pb-20"
       >
-        {/* Full-Bleed Atmospheric Editorial Publishing Hero — Vivid Halftone Backdrop + Feather-Soft Mist Behind Crisp Centered Text + Books Below */}
-        <div className="relative w-full bg-[#FAF7F0] overflow-hidden pt-11 sm:pt-14 lg:pt-16 pb-8 sm:pb-10 lg:pb-12">
-          <HalftoneBackdropPlate
-            scene="heritage-tram"
-            priority={true}
-            isMr={isMr}
-            objectPosition="responsive"
-            imgClassName="object-[56%_76%] sm:object-[52%_78%] lg:object-[center_82%]"
-          />
-
-          {/* Minimal Bottom Horizon Seam Feather into Featured Editions Canvas — Keeps Full Upper & Mid Artwork Vivid */}
-          <div
+        {/* Full-Bleed Royal Heritage Halftone Hero Canvas (Mahal Archway & Chhatri Dome) */}
+        <div className="relative w-full overflow-hidden bg-[#FAF7F0]">
+          {/* Razor-Sharp 1440w Mahal Halftone Print (Zero Blur, Full Vivid Architectural Detail) */}
+          <motion.div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-16 sm:h-20"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(250,247,240,0) 0%, rgba(250,247,240,0.82) 74%, #FAF7F0 100%)',
-            }}
-          />
+            style={{ y: heroBgParallaxY }}
+            className="pointer-events-none absolute -top-2 -bottom-2 inset-x-0 z-0"
+          >
+            <HalftoneBackdropPlate
+              scene="hero-archway"
+              priority={true}
+              isMr={isMr}
+              objectPosition="responsive"
+              imgClassName="object-[center_44%] sm:object-[center_48%] lg:object-[center_52%]"
+              opacityClass="opacity-100"
+            />
+            {/* Unblurred Natural Parchment Sky Illumination Behind Text + Crisp Ground Merge */}
+            <div
+              className="absolute inset-0"
+              style={{
+                background:
+                  'radial-gradient(ellipse 84% 52% at 50% 27%, rgba(250,247,240,0.92) 0%, rgba(250,247,240,0.78) 46%, rgba(250,247,240,0.22) 76%, rgba(250,247,240,0) 100%), linear-gradient(180deg, rgba(250,247,240,0) 76%, rgba(250,247,240,0.88) 93%, #FAF7F0 100%)',
+              }}
+            />
+          </motion.div>
 
-          <div className="w-full max-w-[1120px] mx-auto px-4 sm:px-8 lg:px-12 relative z-20 min-w-0 flex flex-col items-center">
-            {/* Centered Unboxed High-Contrast Publishing House Typography with Seamless Feathered Archival Mist Behind Text Only */}
+          {/* Centered Royal Upright Typography Directly Over Mahal Halftone Sky (No Boxes, No Blur, Quiet-Luxury Editorial Polish) */}
+          <div className="relative z-10 w-full max-w-[1120px] mx-auto px-4 sm:px-8 lg:px-10 pt-12 sm:pt-16 lg:pt-20 pb-10 sm:pb-12">
             <motion.div
               data-testid="home-hero-identity-column"
               variants={heroRevealContainer}
               initial="hidden"
               animate="visible"
-              className="relative isolate w-full max-w-[660px] mx-auto flex flex-col items-center text-center space-y-4 sm:space-y-5 py-3 sm:py-4"
+              className="w-full max-w-[780px] mx-auto flex flex-col items-center text-center space-y-4 sm:space-y-5"
             >
-              {/* Invisible-Edge Soft Archival Mist Anchored Tightly Behind Typography — 100% Clear Text, Zero Box, Full Vivid Art Around It */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-x-5 sm:-inset-x-10 -inset-y-4 sm:-inset-y-6 -z-10 rounded-[48px] bg-[#FAF7F0]/92 blur-2xl"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-x-2 sm:-inset-x-5 -inset-y-1 sm:-inset-y-2 -z-10 rounded-[36px] bg-[#FAF7F0]/75 blur-xl"
-              />
-
               <motion.p
                 variants={heroRevealItem}
-                className="text-[11px] font-mono font-semibold uppercase tracking-[0.22em] text-[#7D3A2A]"
+                className="text-[10.5px] sm:text-[11px] font-mono not-italic font-bold uppercase tracking-[0.26em] text-[#8A3B28]"
+                style={{
+                  textShadow: '0 1px 12px rgba(250,247,240,0.95)',
+                }}
               >
                 {isMr
-                  ? 'अकथ प्रकाशन · स्वतंत्र मराठी साहित्य'
-                  : 'Akath Prakashan · Marathi Literary House'}
+                  ? 'मराठी साहित्य · नवे आवाज · दीर्घ संवाद'
+                  : 'Marathi Literature · New Voices · Enduring Print'}
               </motion.p>
 
               <h1
                 data-testid="home-hero-main-headline"
-                className="w-full font-serif not-italic text-[#0B1222] text-center [text-wrap:balance]"
+                className="w-full font-serif not-italic text-[#0B1325] text-center [text-wrap:balance]"
+                style={{
+                  textShadow:
+                    '0 1px 0 rgba(255,255,255,0.75), 0 2px 18px rgba(250,247,240,0.96)',
+                }}
               >
                 <motion.span
-                  variants={heroRevealItem}
-                  className="block font-semibold text-[clamp(2rem,6vw,2.8rem)] sm:text-[clamp(2.55rem,4.4vw,3.35rem)] lg:text-[clamp(2.9rem,3.6vw,3.7rem)] leading-[1.14] text-[#0B1222]"
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 1, y: 0 }
+                      : { opacity: 0, y: 18 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: prefersReducedMotion ? 0 : 0.65,
+                    delay: 0.08,
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  className="block not-italic font-semibold text-[clamp(2.25rem,6.4vw,3.15rem)] sm:text-[clamp(3rem,4.9vw,3.95rem)] lg:text-[clamp(3.45rem,4.7vw,4.65rem)] leading-[1.08] tracking-[-0.025em] text-[#0B1325]"
                 >
-                  {isMr ? 'शब्दांना पुस्तकाचं रूप देणारी' : 'Every story deserves'}{' '}
+                  {isMr ? 'शब्दांना पुस्तकाचं रूप देणारी' : 'Every story deserves'}
                 </motion.span>
                 <motion.span
-                  variants={heroRevealItem}
-                  className="block mt-1 font-bold text-[clamp(2.25rem,7.2vw,3.25rem)] sm:text-[clamp(2.95rem,5vw,3.9rem)] lg:text-[clamp(3.3rem,4.1vw,4.25rem)] leading-[1.08] text-[#14285C]"
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 1, y: 0 }
+                      : { opacity: 0, y: 20 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: prefersReducedMotion ? 0 : 0.7,
+                    delay: 0.18,
+                    ease: [0.16, 1, 0.3, 1],
+                  }}
+                  className="block mt-1 not-italic font-bold text-[clamp(2.45rem,7.2vw,3.5rem)] sm:text-[clamp(3.25rem,5.3vw,4.35rem)] lg:text-[clamp(3.75rem,5vw,5rem)] leading-[1.03] tracking-[-0.028em] text-[#102254]"
                 >
                   {isMr ? 'प्रकाशन संस्था.' : 'a place on the shelf.'}
                 </motion.span>
               </h1>
 
-              {/* Restrained 1px Editorial Brass Hairline */}
-              <motion.div
-                variants={heroHairlineItem}
-                aria-hidden="true"
-                className="pt-0.5 origin-center"
-              >
-                <span className="block w-14 h-px bg-[#9A7534]" />
-              </motion.div>
-
               <motion.p
-                variants={heroRevealItem}
+                initial={
+                  prefersReducedMotion
+                    ? { opacity: 1, y: 0 }
+                    : { opacity: 0, y: 14 }
+                }
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.6,
+                  delay: 0.28,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
                 data-testid="home-hero-supporting-line"
-                className="max-w-[46ch] mx-auto text-center text-[17px] sm:text-[18.5px] lg:text-[20px] font-serif not-italic font-semibold text-[#14285C] leading-[1.44]"
+                className="max-w-[46ch] mx-auto text-center text-[17px] sm:text-[19.5px] font-serif not-italic font-medium text-[#161E2E] leading-[1.42]"
+                style={{
+                  textShadow: '0 1px 16px rgba(250,247,240,0.96)',
+                }}
               >
                 {isMr
                   ? 'नवे स्वर शोधतो. कथांना आकार देतो. पुस्तके प्रकाशित करतो.'
@@ -445,257 +508,345 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
               </motion.p>
 
               <motion.p
-                variants={heroRevealItem}
-                className="text-[14.5px] sm:text-[15.5px] font-sans not-italic font-medium text-[#161922] leading-[1.74] max-w-[54ch] mx-auto text-center"
+                initial={
+                  prefersReducedMotion
+                    ? { opacity: 1, y: 0 }
+                    : { opacity: 0, y: 14 }
+                }
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.6,
+                  delay: 0.35,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="text-[14.5px] sm:text-[15.5px] font-sans not-italic font-medium text-[#2A251E] leading-[1.72] max-w-[52ch] mx-auto text-center"
+                style={{
+                  textShadow: '0 1px 16px rgba(250,247,240,0.98)',
+                }}
               >
                 {isMr
-                  ? 'अकथ प्रकाशनमध्ये आम्ही अर्थपूर्ण मराठी लेखनाला जिवंत रूप देतो — मूळ कथा, वैयक्तिक अनुभव आणि विचार वाचनीय, जपण्याजोग्या व इतरांपर्यंत पोहोचणाऱ्या पुस्तकांत घडवण्यासाठी लेखकांसोबत काम करतो.'
-                  : 'At Akath Prakashan, we bring meaningful Marathi writing to life — working with authors to turn original stories, personal narratives and ideas into books worth reading, sharing and keeping.'}
+                  ? 'अकथ प्रकाशनमध्ये आम्ही अर्थपूर्ण मराठी लेखनाला जिवंत रूप देतो — मूळ कथा, वैयक्तिक अनुभव आणि विचार वाचनीय, जपण्याजोग्या पुस्तकांत घडवण्यासाठी लेखकांसोबत काम करतो.'
+                  : 'At Akath Prakashan, we partner with Marathi writers to turn original stories, travelogues, and ideas into finely printed books worth reading, sharing, and keeping.'}
               </motion.p>
 
-              {/* Standard-Grade Sharp-Corner Primary & Secondary Actions */}
               <motion.div
-                variants={heroRevealItem}
-                className="w-full flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3 pt-1.5 max-w-sm sm:max-w-none mx-auto"
+                initial={
+                  prefersReducedMotion
+                    ? { opacity: 1, y: 0 }
+                    : { opacity: 0, y: 14 }
+                }
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : 0.6,
+                  delay: 0.42,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                className="w-full flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-3.5 pt-2.5 max-w-sm sm:max-w-none mx-auto"
               >
                 <button
                   type="button"
                   onClick={() => onNavigate('/books')}
-                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-[4px] bg-[#14285C] hover:bg-[#0C1A3E] text-[#FFFFFF] border border-[#0B1736] font-medium text-sm tracking-[0.01em] shadow-[0_12px_24px_-10px_rgba(11,18,34,0.52)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="group w-full sm:w-auto min-h-[50px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-[3px] bg-[#102254] hover:bg-[#091538] hover:-translate-y-0.5 text-[#FFFDF7] border border-[#102254] shadow-[0_18px_36px_-14px_rgba(16,34,84,0.52)] font-sans not-italic font-semibold text-sm tracking-[0.025em] transition-all duration-300 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <BookOpen className="w-4 h-4 text-[#E6C36B]" />
-                  <span>{isMr ? 'आमची पुस्तके पहा' : 'Explore Our Books'}</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <BookOpen className="w-4 h-4 text-[#F6D782]" />
+                  <span>
+                    {isMr ? 'आमची पुस्तके पहा' : 'Explore Our Books'}
+                  </span>
+                  <ArrowRight className="w-4 h-4 text-[#F6D782] transition-transform duration-200 group-hover:translate-x-1" />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onNavigate('/submit-manuscript')}
-                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-[4px] bg-[#FFFFFF]/95 hover:bg-[#14285C] text-[#14285C] hover:text-[#FFFFFF] border border-[#14285C]/35 hover:border-[#14285C] font-medium text-sm tracking-[0.01em] shadow-[0_8px_20px_-10px_rgba(11,18,34,0.28)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="group w-full sm:w-auto min-h-[50px] inline-flex items-center justify-center gap-2.5 px-7 py-3 rounded-[3px] bg-[#FFFDF7]/95 hover:bg-[#FFFFFF] hover:-translate-y-0.5 text-[#0B1325] border border-[#102254]/25 hover:border-[#102254]/60 shadow-[0_12px_28px_-14px_rgba(11,19,37,0.22)] font-sans not-italic font-semibold text-sm tracking-[0.025em] transition-all duration-300 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Feather className="w-4 h-4 text-[#9E3D28]" />
+                  <Feather className="w-4 h-4 text-[#8A3B28]" />
                   <span>
                     {isMr ? 'आमच्यासोबत प्रकाशित करा' : 'Publish With Us'}
                   </span>
                 </button>
               </motion.div>
-
-              {/* Quiet Institutional Colophon Metadata Line */}
-              <motion.div
-                variants={heroRevealItem}
-                className="pt-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] font-mono font-semibold uppercase tracking-[0.14em] text-[#2F2B24]"
-              >
-                <span>
-                  {isMr ? 'नांदेड, महाराष्ट्र' : 'Nanded, Maharashtra'}
-                </span>
-                <span aria-hidden="true" className="text-[#8F7A56]">
-                  ·
-                </span>
-                <span>
-                  {isMr ? 'ISBN प्रमाणित आवृत्त्या' : 'ISBN Registered Editions'}
-                </span>
-                <span aria-hidden="true" className="text-[#8F7A56]">
-                  ·
-                </span>
-                <span>
-                  {isMr ? 'भारतभर थेट वितरण' : 'Pan-India Dispatch'}
-                </span>
-              </motion.div>
             </motion.div>
 
-            {/* Centered Curated Published Books Trio Directly Underneath the Hero Typography */}
+            {/* Centered Interactive Spatial 3-Book Orbital Stage Underneath */}
             {activeHeroBook && (
-              <div className="w-full flex flex-col items-center justify-center mt-8 sm:mt-10 lg:mt-11">
-                <div className="relative w-full max-w-[340px] sm:max-w-[440px] lg:max-w-[500px] h-[230px] sm:h-[275px] lg:h-[305px] flex items-end justify-center pb-5">
-                  {/* Soft Ground Contact Shadow Under Book Trio */}
-                  <div
+              <motion.div
+                style={{ y: heroBooksParallaxY }}
+                onMouseEnter={() => setIsHeroStageHovered(true)}
+                onMouseLeave={() => setIsHeroStageHovered(false)}
+                className="mt-10 sm:mt-14 flex flex-col items-center relative"
+              >
+                <div className="relative w-full max-w-[350px] sm:max-w-[500px] lg:max-w-[580px] h-[220px] sm:h-[270px] lg:h-[310px] flex items-end justify-center">
+                  {/* Royal Flanking Controls */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const prevIdx =
+                        (activeHeroIndex - 1 + books.length) % books.length;
+                      if (books[prevIdx]) {
+                        setSelectedBookId(books[prevIdx].id);
+                      }
+                    }}
+                    aria-label={isMr ? 'मागील पुस्तक' : 'Previous book'}
+                    className="hidden sm:flex absolute -left-2 lg:-left-8 bottom-24 z-30 w-10 h-10 rounded-[3px] bg-[#FFFDF9]/95 hover:bg-[#102254] text-[#102254] hover:text-[#F6D782] border border-[#C89B3C]/65 shadow-[0_10px_24px_-8px_rgba(11,19,37,0.3)] items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextIdx = (activeHeroIndex + 1) % books.length;
+                      if (books[nextIdx]) {
+                        setSelectedBookId(books[nextIdx].id);
+                      }
+                    }}
+                    aria-label={isMr ? 'पुढील पुस्तक' : 'Next book'}
+                    className="hidden sm:flex absolute -right-2 lg:-right-8 bottom-24 z-30 w-10 h-10 rounded-[3px] bg-[#FFFDF9]/95 hover:bg-[#102254] text-[#102254] hover:text-[#F6D782] border border-[#C89B3C]/65 shadow-[0_10px_24px_-8px_rgba(11,19,37,0.3)] items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+
+                  {/* Soft Unblurred Radial Grounding Shadow Under Spotlight */}
+                  <motion.div
                     aria-hidden="true"
-                    className="pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 w-[76%] h-6 rounded-full blur-xl bg-[#0B1222]/28"
+                    animate={
+                      !prefersReducedMotion && isHeroVisible
+                        ? { scaleX: [0.96, 1.04, 0.96], opacity: [0.75, 0.95, 0.75] }
+                        : { scaleX: 1, opacity: 0.8 }
+                    }
+                    transition={
+                      !prefersReducedMotion && isHeroVisible
+                        ? { duration: 4.8, repeat: Infinity, ease: 'easeInOut' }
+                        : { duration: 0.2 }
+                    }
+                    style={{
+                      background:
+                        'radial-gradient(ellipse at center, rgba(11,19,37,0.34) 0%, rgba(11,19,37,0.12) 48%, transparent 74%)',
+                    }}
+                    className="pointer-events-none absolute -bottom-2 left-1/2 -translate-x-1/2 w-[78%] h-7"
                   />
 
-                  {/* Left Flanking Edition */}
-                  {secondaryBooks[0] && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedBookId(secondaryBooks[0].id);
-                        setShowFullSpread(false);
-                      }}
-                      aria-label={
-                        isMr
-                          ? secondaryBooks[0].title
-                          : BOOK_ENGLISH_META[secondaryBooks[0].id]?.titleEn ||
-                            secondaryBooks[0].title
-                      }
-                      className="group absolute left-3 sm:left-8 lg:left-10 bottom-6 z-10 w-[112px] sm:w-[136px] lg:w-[152px] -rotate-[7deg] hover:-rotate-[4deg] hover:-translate-y-2 transition-transform duration-300 cursor-pointer focus:outline-none"
-                    >
-                      <div className="rounded-[3px] overflow-hidden shadow-[0_18px_36px_-14px_rgba(11,18,34,0.45)] ring-1 ring-[#14285C]/15">
-                        <BookCoverArt
-                          book={secondaryBooks[0]}
-                          author={authors.find(
-                            (a) => a.id === secondaryBooks[0].authorId
-                          )}
-                          showSpine={true}
-                          sizes="(max-width: 640px) 120px, 160px"
-                        />
-                      </div>
-                    </button>
-                  )}
-
-                  {/* Right Flanking Edition */}
-                  {secondaryBooks[1] && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedBookId(secondaryBooks[1].id);
-                        setShowFullSpread(false);
-                      }}
-                      aria-label={
-                        isMr
-                          ? secondaryBooks[1].title
-                          : BOOK_ENGLISH_META[secondaryBooks[1].id]?.titleEn ||
-                            secondaryBooks[1].title
-                      }
-                      className="group absolute right-3 sm:right-8 lg:right-10 bottom-6 z-10 w-[112px] sm:w-[136px] lg:w-[152px] rotate-[7deg] hover:rotate-[4deg] hover:-translate-y-2 transition-transform duration-300 cursor-pointer focus:outline-none"
-                    >
-                      <div className="rounded-[3px] overflow-hidden shadow-[0_18px_36px_-14px_rgba(11,18,34,0.45)] ring-1 ring-[#14285C]/15">
-                        <BookCoverArt
-                          book={secondaryBooks[1]}
-                          author={authors.find(
-                            (a) => a.id === secondaryBooks[1].authorId
-                          )}
-                          showSpine={true}
-                          sizes="(max-width: 640px) 120px, 160px"
-                        />
-                      </div>
-                    </button>
-                  )}
-
-                  {/* Center Lead Featured Edition */}
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(`/books/${activeHeroBook.id}`)}
-                    aria-label={
-                      isMr
-                        ? activeHeroBook.title
-                        : activeHeroEnMeta?.titleEn || activeHeroBook.title
+                  {/* Spatial Orbit: Each Book Smoothly Glides Between Left (-1), Center (0), Right (+1) */}
+                  {books.map((book, idx) => {
+                    const total = books.length;
+                    let relOffset = (idx - activeHeroIndex + total) % total;
+                    if (relOffset > Math.floor(total / 2)) {
+                      relOffset -= total;
                     }
-                    className="group relative z-20 w-[138px] sm:w-[168px] lg:w-[186px] -translate-y-1 hover:-translate-y-3 transition-transform duration-300 cursor-pointer focus:outline-none"
-                  >
-                    <div className="rounded-[3px] overflow-hidden shadow-[0_26px_52px_-16px_rgba(11,18,34,0.52)] ring-1 ring-[#FFFFFF]/45">
-                      <BookCoverArt
-                        book={activeHeroBook}
-                        author={activeHeroAuthor}
-                        showSpine={true}
-                        priority={true}
-                        sizes="(max-width: 640px) 145px, 195px"
-                      />
-                    </div>
-                  </button>
+                    if (Math.abs(relOffset) > 1 && total > 3) return null;
+
+                    const isCenter = relOffset === 0;
+                    const slotX =
+                      relOffset === -1 ? -96 : relOffset === 1 ? 96 : 0;
+                    const slotRotate =
+                      relOffset === -1 ? -8 : relOffset === 1 ? 8 : 0;
+                    const slotScale = isCenter ? 1 : 0.78;
+                    const slotY = isCenter ? 0 : 10;
+                    const bookAuthor = authors.find((a) => a.id === book.authorId);
+                    const enMeta = BOOK_ENGLISH_META[book.id];
+
+                    return (
+                      <motion.button
+                        key={book.id}
+                        type="button"
+                        initial={false}
+                        animate={{
+                          x: slotX,
+                          y:
+                            isCenter &&
+                            !prefersReducedMotion &&
+                            isHeroVisible &&
+                            !isHeroStageHovered
+                              ? [0, -7, 0]
+                              : slotY,
+                          rotate: slotRotate,
+                          scale: slotScale,
+                          opacity: isCenter ? 1 : 0.94,
+                        }}
+                        whileHover={
+                          prefersReducedMotion
+                            ? undefined
+                            : {
+                                y: isCenter ? -14 : -4,
+                                scale: isCenter ? 1.04 : 0.84,
+                                rotate: isCenter ? 0 : slotRotate * 0.55,
+                              }
+                        }
+                        transition={{
+                          x: { type: 'spring', stiffness: 210, damping: 24, mass: 0.9 },
+                          rotate: { type: 'spring', stiffness: 210, damping: 24 },
+                          scale: { type: 'spring', stiffness: 220, damping: 24 },
+                          y:
+                            isCenter &&
+                            !prefersReducedMotion &&
+                            isHeroVisible &&
+                            !isHeroStageHovered
+                              ? { duration: 4.8, repeat: Infinity, ease: 'easeInOut' }
+                              : { type: 'spring', stiffness: 220, damping: 24 },
+                        }}
+                        style={{ zIndex: isCenter ? 25 : 15 }}
+                        onClick={() => {
+                          if (isCenter) {
+                            onNavigate(`/books/${book.slug}`);
+                          } else {
+                            setSelectedBookId(book.id);
+                          }
+                        }}
+                        aria-label={
+                          isMr ? book.title : enMeta?.titleEn || book.title
+                        }
+                        className="group absolute bottom-2 w-[134px] sm:w-[168px] lg:w-[190px] cursor-pointer focus:outline-none will-change-transform origin-bottom"
+                      >
+                        <div
+                          className={`rounded-[2px] overflow-hidden transition-shadow duration-300 ${
+                            isCenter
+                              ? 'shadow-[0_32px_62px_-14px_rgba(11,19,37,0.68)] ring-1 ring-[#C89B3C]/85'
+                              : 'shadow-[0_18px_36px_-12px_rgba(11,19,37,0.52)] ring-1 ring-[#0B1325]/20 group-hover:ring-[#C89B3C]/70'
+                          }`}
+                        >
+                          <BookCoverArt
+                            book={book}
+                            author={bookAuthor}
+                            showSpine={true}
+                            priority={isCenter}
+                            sizes="(max-width: 640px) 140px, 198px"
+                          />
+                        </div>
+                      </motion.button>
+                    );
+                  })}
                 </div>
 
-                {/* Subtle Archival Edition Caption Centered Under Book Trio + Instant Look Inside Trigger */}
-                <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 bg-[#FAF7F0]/94 backdrop-blur-sm border-y border-[#D4C7AD] px-4 py-1.5 text-[11.5px] font-serif text-[#14285C]">
-                  <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#7D3A2A]">
-                    {isMr ? 'निवडक आवृत्ती' : 'In Print'}
-                  </span>
-                  <span aria-hidden="true" className="text-[#C2B394]">
-                    ·
-                  </span>
-                  <span className="font-semibold text-[#0B1222]">
-                    {isMr
-                      ? activeHeroBook.title
-                      : activeHeroEnMeta?.titleEn || activeHeroBook.title}
-                  </span>
-                  {activeHeroAuthor && (
-                    <>
-                      <span aria-hidden="true" className="text-[#C2B394]">
-                        —
-                      </span>
-                      <span className="text-[#4B463E]">
-                        {isMr
-                          ? activeHeroAuthor.name
-                          : activeHeroEnMeta?.authorEn || activeHeroAuthor.name}
-                      </span>
-                    </>
-                  )}
-                  <span aria-hidden="true" className="text-[#C2B394] hidden sm:inline">
-                    |
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="hero-look-inside-btn"
-                    onClick={() => setPreviewBookId(activeHeroBook.id)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-[3px] bg-[#14285C] hover:bg-[#0B1736] text-[#FFFDF7] font-sans text-[11px] font-medium transition-colors cursor-pointer"
-                  >
-                    <Eye className="w-3 h-3 text-[#E6C36B]" />
-                    <span>{isMr ? 'नमुना पान वाचा' : 'Look Inside'}</span>
-                  </button>
+                {/* Royal Brass & Indigo Folio Stage Indicators */}
+                <div className="mt-4 flex items-center justify-center gap-2.5 z-30">
+                  {books.map((book, idx) => {
+                    const active = idx === activeHeroIndex;
+                    return (
+                      <button
+                        key={`dot-${book.id}`}
+                        type="button"
+                        aria-label={
+                          isMr
+                            ? `${book.title} निवडा`
+                            : `Select ${
+                                BOOK_ENGLISH_META[book.id]?.titleEn || book.title
+                              }`
+                        }
+                        onClick={() => {
+                          setSelectedBookId(book.id);
+                        }}
+                        className={`h-[3px] rounded-[1px] transition-all duration-300 cursor-pointer ${
+                          active
+                            ? 'w-9 bg-[#102254]'
+                            : 'w-3 bg-[#9E7324]/45 hover:bg-[#9E7324]/85'
+                        }`}
+                      />
+                    );
+                  })}
                 </div>
-              </div>
+              </motion.div>
             )}
           </div>
         </div>
 
-        {/* Featured Edition Selector Tabs & Interactive 3D Book Showcase Plinth */}
-        <div className="w-full max-w-[1120px] mx-auto px-4 sm:px-8 lg:px-12 relative z-20 pt-2 sm:pt-3 min-w-0 space-y-5 sm:space-y-6">
-          <div className="w-full min-w-0 space-y-2.5">
-            <p className="text-center text-[11px] font-mono uppercase tracking-[0.18em] text-[#5A554C]">
-              {isMr ? 'निवडक प्रकाशित आवृत्त्या' : 'Featured Editions in Print'}
-            </p>
-            <div
-              data-testid="home-hero-anchors-rail"
-              className="akath-swipe-rail flex flex-nowrap items-center justify-start sm:justify-center gap-x-6 gap-y-2 overflow-x-auto sm:overflow-visible no-scrollbar snap-x snap-mandatory w-full pb-1 sm:pb-0 border-b border-[#E3DAC6] max-w-2xl mx-auto"
-            >
-              {books.map((book, idx) => {
-                const isSelected = book.id === activeHeroBook?.id;
-                const enMeta = BOOK_ENGLISH_META[book.id];
-                return (
-                  <button
-                    key={book.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedBookId(book.id);
-                      setShowFullSpread(false);
-                    }}
-                    className={`snap-start shrink-0 min-h-[40px] pb-2.5 text-xs sm:text-[13.5px] font-serif transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 border-b-2 -mb-px ${
-                      isSelected
-                        ? 'border-[#1E357A] text-[#1E357A] font-semibold'
-                        : 'border-transparent text-[#57534E] hover:text-[#181A20]'
-                    }`}
-                  >
-                    <span className="font-mono text-[10.5px] opacity-70 tabular-nums">
-                      0{idx + 1}
-                    </span>
-                    <span className="max-w-[180px] sm:max-w-none truncate">
-                      {isMr ? book.title : enMeta?.titleEn || book.title}
-                    </span>
-                  </button>
-                );
-              })}
+        <div className="w-full max-w-[1120px] mx-auto px-4 sm:px-8 lg:px-10">
+          {activeHeroBook && (
+            <div className="border-t border-b border-[#D4C3A3] py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs not-italic">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-serif not-italic text-[#091020]">
+                <span className="font-mono text-[10px] tabular-nums font-bold tracking-[0.16em] text-[#9E7324]">
+                  {isMr
+                    ? `०${activeHeroIndex + 1} / ०${books.length}`
+                    : `0${activeHeroIndex + 1} / 0${books.length}`}
+                </span>
+                <span aria-hidden="true" className="text-[#C2B394]">
+                  ·
+                </span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#7E2417] font-bold">
+                  {isMr ? 'निवडक आवृत्ती' : 'Selected Edition'}
+                </span>
+                <span aria-hidden="true" className="text-[#C2B394]">
+                  ·
+                </span>
+                <span className="font-semibold">
+                  {isMr
+                    ? activeHeroBook.title
+                    : activeHeroEnMeta?.titleEn || activeHeroBook.title}
+                </span>
+                {activeHeroAuthor && (
+                  <span className="text-[#534D43]">
+                    —{' '}
+                    {isMr
+                      ? activeHeroAuthor.name
+                      : activeHeroEnMeta?.authorEn || activeHeroAuthor.name}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2.5 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => onNavigate(`/books/${activeHeroBook.slug}`)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-[3px] border border-[#D4C3A3] hover:border-[#9E7324] bg-transparent hover:bg-[#F3ECE0] text-[#102254] font-sans not-italic text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <span>{isMr ? 'सविस्तर पहा' : 'View Edition'}</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewBookId(activeHeroBook.id)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-[3px] bg-[#102254] hover:bg-[#091538] text-[#FFFDF7] border border-[#C89B3C]/60 font-sans not-italic text-[11.5px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[#F6D782]" />
+                  <span>{isMr ? 'नमुना पान वाचा' : 'Look Inside'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Institutional Publishing Ledger Strip (Big-Press Standard) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[#E3DAC6] bg-[#FAF7F0] text-left">
+            <div className="py-3 pr-3 lg:px-4 lg:pl-0">
+              <p className="text-[9.5px] font-mono not-italic uppercase tracking-[0.16em] text-[#8A3B28] font-semibold">
+                {isMr ? 'प्रकाशन मानक · ०१' : '01 · Curated Imprint'}
+              </p>
+              <p className="mt-0.5 text-xs font-serif not-italic font-semibold text-[#0B1325]">
+                {isMr
+                  ? 'मराठी कथा, प्रवासवर्णन व विचारग्रंथ'
+                  : 'Literary Fiction, Travel & Ideas'}
+              </p>
+            </div>
+            <div className="py-3 pl-3 lg:px-4 border-l border-[#E3DAC6]">
+              <p className="text-[9.5px] font-mono not-italic uppercase tracking-[0.16em] text-[#8A3B28] font-semibold">
+                {isMr ? 'संपादन · ०२' : '02 · Editorial Craft'}
+              </p>
+              <p className="mt-0.5 text-xs font-serif not-italic font-semibold text-[#0B1325]">
+                {isMr
+                  ? 'सखोल संपादन व प्रमाणित अक्षरजुळणी'
+                  : 'Archival Typography & Binding'}
+              </p>
+            </div>
+            <div className="py-3 pr-3 lg:px-4 border-t lg:border-t-0 lg:border-l border-[#E3DAC6]">
+              <p className="text-[9.5px] font-mono not-italic uppercase tracking-[0.16em] text-[#8A3B28] font-semibold">
+                {isMr ? 'अधिकृत नोंदणी · ०३' : '03 · Verified Press'}
+              </p>
+              <p className="mt-0.5 text-xs font-serif not-italic font-semibold text-[#0B1325]">
+                {isMr
+                  ? 'राजा राममोहन रॉय ISBN-13 नोंदणीकृत'
+                  : 'Official Government ISBN-13 Editions'}
+              </p>
+            </div>
+            <div className="py-3 pl-3 lg:px-4 lg:pr-0 border-t lg:border-t-0 border-l border-[#E3DAC6]">
+              <p className="text-[9.5px] font-mono not-italic uppercase tracking-[0.16em] text-[#8A3B28] font-semibold">
+                {isMr ? 'वाचक सेवा · ०४' : '04 · Direct Dispatch'}
+              </p>
+              <p className="mt-0.5 text-xs font-serif not-italic font-semibold text-[#0B1325]">
+                {isMr
+                  ? 'संपूर्ण भारतभर सुरक्षित टपाल वितरण'
+                  : 'Tracked Pan-India Reader Delivery'}
+              </p>
             </div>
           </div>
-
-          {/* Interactive 3D Tilt & Open-Page Folio Edition Showcase */}
-          {activeHeroBook && (
-            <HeroInteractiveBookPlinth
-              books={books}
-              authors={authors}
-              activeHeroBook={activeHeroBook}
-              activeHeroAuthor={activeHeroAuthor}
-              activeHeroIndex={activeHeroIndex}
-              activeHeroEnMeta={activeHeroEnMeta}
-              secondaryBooks={secondaryBooks}
-              bookEnglishMeta={BOOK_ENGLISH_META}
-              isMr={isMr}
-              showFullSpread={showFullSpread}
-              setShowFullSpread={setShowFullSpread}
-              setSelectedBookId={setSelectedBookId}
-              onNavigate={onNavigate}
-              onAddToCart={onAddToCart}
-              recentlyAddedBookId={recentlyAddedBookId}
-            />
-          )}
         </div>
       </section>
 
@@ -1433,12 +1584,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
           ===================================================================== */}
       <section
         data-testid="home-manuscript-desk"
-        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden pt-14 pb-24 sm:pt-18 sm:pb-32 lg:pt-22 lg:pb-36 border-b border-[#E4DCCB] bg-[#FAF7F0] text-[#141519]"
+        className="akath-io-section akath-cv-section is-visible relative z-10 w-full overflow-hidden pt-16 pb-24 sm:pt-20 sm:pb-28 lg:pt-24 lg:pb-32 border-b border-[#E4DCCB] bg-[#FAF7F0] text-[#141519]"
       >
         {/* Heritage Sandstone Courtyard Verandah 2K Artwork — Anchored to Natural Scenic Horizon Height so It Stays Tack-Sharp */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-[460px] sm:h-[540px] lg:h-[620px] overflow-hidden"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[420px] sm:h-[480px] lg:h-[540px] overflow-hidden"
         >
           <HalftoneBackdropPlate
             scene="courtyard-writer"
@@ -1449,12 +1600,12 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             className="absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, #FAF7F0 0%, rgba(250,247,240,0.88) 18%, rgba(250,247,240,0.22) 54%, rgba(250,247,240,0.06) 100%)',
+                'linear-gradient(180deg, #FAF7F0 0%, rgba(250,247,240,0.92) 34%, rgba(250,247,240,0.72) 60%, rgba(250,247,240,0.18) 100%)',
             }}
           />
         </div>
 
-        <div className="relative z-10 max-w-[1240px] mx-auto px-4 sm:px-8 lg:px-12 space-y-8 sm:space-y-10 min-w-0">
+        <div className="relative z-10 max-w-[1240px] mx-auto px-4 sm:px-8 lg:px-12 space-y-6 sm:space-y-8 min-w-0">
           {/* Unboxed Editorial Header Directly on Pure Archival Paper */}
           <div className="max-w-2xl mx-auto text-center space-y-3">
             <p className="text-[11px] font-mono font-medium uppercase tracking-[0.2em] text-[#7D3A2A]">
@@ -1468,13 +1619,8 @@ export const HomeView: React.FC<HomeViewProps> = React.memo(({
             <p className="text-sm sm:text-base font-normal text-[#3E3A35] leading-relaxed max-w-[52ch] mx-auto">
               {isMr
                 ? 'प्रत्येक पुस्तकाची सुरुवात एका कल्पनेतून होते. आपल्या संहितेला प्रकाशनाच्या दिशेने नेऊ इच्छिणाऱ्या लेखकांचे आम्ही स्वागत करतो.'
-                : 'Every book begins with an idea. Explore our editorial studio guide and share your manuscript with Akath Prakashan.'}
+                : 'Every book begins with an idea. Share your manuscript with Akath Prakashan and bring meaningful Marathi writing into finely crafted print.'}
             </p>
-          </div>
-
-          {/* Interactive Writer Studio Console */}
-          <div data-testid="home-authors-pillars-rail" className="min-w-0">
-            <AuthorStudioExperience isMr={isMr} onNavigate={onNavigate} />
           </div>
 
           <div className="flex justify-center pt-1">

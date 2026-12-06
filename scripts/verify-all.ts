@@ -1308,14 +1308,8 @@ async function runTests() {
   assert.ok(vachankattaSource.includes('data-testid="first-page-pdf-folio-viewer"'));
   assert.ok(vachankattaSource.includes('data-testid="first-page-pdf-download-link"'));
 
-  const heroShowcaseSource = fs.readFileSync(
-    path.resolve(process.cwd(), 'src/components/HeroInteractiveShowcase.tsx'),
-    'utf-8'
-  );
-  assert.ok(heroShowcaseSource.includes('data-testid="home-featured-edition-dossier"'));
-  assert.ok(heroShowcaseSource.includes('data-testid="featured-edition-blurb"'));
-  assert.ok(heroShowcaseSource.includes('data-testid="toggle-featured-jacket-spread"'));
-  assert.ok(homeViewSource.includes('<HeroInteractiveBookPlinth'));
+  assert.ok(!homeViewSource.includes('Featured Editions in Print'));
+  assert.ok(!homeViewSource.includes('<HeroInteractiveBookPlinth'));
   assert.ok(bookCoverArtSource.includes('const customCoverSrc = book.coverImageUrl || book.coverUploadMeta?.dataUrl;'));
 
   const bootstrapFeaturedCheck = await getJson('/api/bootstrap');
@@ -2251,7 +2245,7 @@ async function runTests() {
       homeViewSource.includes('<RotatingBookOrbitStage'),
     'HomeView must include the 3D rotating book carousel stage (home-rotating-books-stage) in section 03'
   );
-  assert.ok(homeViewSource.includes('data-testid="home-hero-anchors-rail"'));
+  assert.ok(!homeViewSource.includes('Featured Editions in Print'));
   assert.ok(homeViewSource.includes('data-testid="what-we-do-swipe-rail"'));
   assert.ok(homeViewSource.includes('data-testid="how-we-publish-swipe-rail"'));
   assert.ok(homeViewSource.includes('data-testid="home-catalog-horizontal-scroll"'));
@@ -2259,7 +2253,7 @@ async function runTests() {
   assert.ok(homeViewSource.includes('data-testid="home-books-rail-prev"'));
   assert.ok(homeViewSource.includes('data-testid="home-books-rail-next"'));
   assert.ok(homeViewSource.includes('flex flex-row lg:flex-col flex-1 min-w-0'));
-  assert.ok(homeViewSource.includes('data-testid="home-authors-pillars-rail"'));
+  assert.ok(!homeViewSource.includes('<AuthorStudioExperience'));
   console.log(
     '  [PASS] RESP-02 (Homepage Mobile & Tablet Centered Hero & Swipe Rails): Center-aligned mobile/tablet/desktop Hero stage, 3D rotating books, all homepage rails & compact folio rail verified'
   );
