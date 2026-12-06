@@ -4,6 +4,22 @@ import { initializeApp as initializeAdminApp, getApps as getAdminApps, getApp as
 import { getAuth as getAdminAuth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
+  getAdminFirestore,
+  getAdminFirestoreAccessStatus,
+  getActivePersistenceEngine,
+  verifyAdminFirestoreReadWrite,
+} from './firestoreAdmin';
+import {
+  createFirestoreRepositories,
+  stripUndefinedDeep,
+  type FirestoreRepositories,
+} from './firestoreRepositories';
+import {
+  FirestoreInventoryRepository,
+  FirestoreNotificationsRepository,
+  FirestorePaymentsRepository,
+} from './firestoreCommerce';
+import {
   BookRecord,
   EditorialArticle,
   ContactInquiry,
@@ -13,6 +29,12 @@ import {
   BookReviewRecord,
   OrderRecord,
   ManuscriptSubmission,
+  AuthorRecord,
+  FirstPageExcerpt,
+  ReadingList,
+  PromotionRecord,
+  AnalyticsEvent,
+  SiteConfigRecord,
 } from '../types/publishing';
 import {
   InternalUserRecord,
@@ -24,9 +46,19 @@ import {
   addressesStore,
   authorApplicationsStore,
   reviewsStore,
+  securityAuditStore,
   hashPassword,
   generateOpaqueToken,
 } from './authStore';
+import {
+  promotionsStore,
+  adminNotificationsStore,
+  inventoryMovementsStore,
+  mediaAssetsStore,
+  backupSnapshotsStore,
+  siteConfigStore,
+  type CmsBackupSnapshot,
+} from './cmsStore';
 import {
   exportCashfreeDurableState,
   hydrateCashfreeDurableState,
@@ -113,8 +145,19 @@ export interface PersistentDatabaseSnapshot {
   manuscripts: ManuscriptSubmission[];
   books?: BookRecord[];
   articles?: EditorialArticle[];
+  authors?: AuthorRecord[];
+  excerpts?: FirstPageExcerpt[];
+  readingLists?: ReadingList[];
+  promotions?: PromotionRecord[];
+  siteConfig?: SiteConfigRecord;
   inquiries?: ContactInquiry[];
   subscribers?: NewsletterSubscriber[];
+  securityAuditLogs?: typeof securityAuditStore;
+  adminNotifications?: typeof adminNotificationsStore;
+  inventoryMovements?: typeof inventoryMovementsStore;
+  mediaAssets?: typeof mediaAssetsStore;
+  analyticsEvents?: AnalyticsEvent[];
+  cmsBackups?: CmsBackupSnapshot[];
   cashfree?: {
     payments: CashfreeOrderPaymentRecord[];
     processedEvents: Array<[string, number]>;
@@ -133,8 +176,12 @@ let linkedOrdersStoreRef: OrderRecord[] | null = null;
 let linkedManuscriptsStoreRef: ManuscriptSubmission[] | null = null;
 let linkedBooksStoreRef: BookRecord[] | null = null;
 let linkedArticlesStoreRef: EditorialArticle[] | null = null;
+let linkedAuthorsStoreRef: AuthorRecord[] | null = null;
+let linkedExcerptsStoreRef: FirstPageExcerpt[] | null = null;
+let linkedReadingListsStoreRef: ReadingList[] | null = null;
 let linkedInquiriesStoreRef: ContactInquiry[] | null = null;
 let linkedSubscribersStoreRef: NewsletterSubscriber[] | null = null;
+let linkedAnalyticsStoreRef: AnalyticsEvent[] | null = null;
 
 export interface LiveFirestoreProbeResult {
   reachable: boolean;
@@ -232,15 +279,23 @@ export function initDatabasePersistence(refs: {
   manuscriptsStore: ManuscriptSubmission[];
   booksStore?: BookRecord[];
   articlesStore?: EditorialArticle[];
+  authorsStore?: AuthorRecord[];
+  excerptsStore?: FirstPageExcerpt[];
+  readingListsStore?: ReadingList[];
   inquiriesStore?: ContactInquiry[];
   subscribersStore?: NewsletterSubscriber[];
+  analyticsStore?: AnalyticsEvent[];
 }): void {
   linkedOrdersStoreRef = refs.ordersStore;
   linkedManuscriptsStoreRef = refs.manuscriptsStore;
   linkedBooksStoreRef = refs.booksStore || null;
   linkedArticlesStoreRef = refs.articlesStore || null;
+  linkedAuthorsStoreRef = refs.authorsStore || null;
+  linkedExcerptsStoreRef = refs.excerptsStore || null;
+  linkedReadingListsStoreRef = refs.readingListsStore || null;
   linkedInquiriesStoreRef = refs.inquiriesStore || null;
   linkedSubscribersStoreRef = refs.subscribersStore || null;
+  linkedAnalyticsStoreRef = refs.analyticsStore || null;
 
   ensureBootstrappedOwnerAdmin();
 
@@ -351,43 +406,366 @@ export function persistDatabaseState(): PersistentDatabaseSnapshot {
     manuscripts: linkedManuscriptsStoreRef || [],
     books: linkedBooksStoreRef || undefined,
     articles: linkedArticlesStoreRef || undefined,
+    authors: linkedAuthorsStoreRef || undefined,
+    excerpts: linkedExcerptsStoreRef || undefined,
+    readingLists: linkedReadingListsStoreRef || undefined,
+    promotions: promotionsStore,
+    siteConfig: siteConfigStore.published,
     inquiries: linkedInquiriesStoreRef || undefined,
     subscribers: linkedSubscribersStoreRef || undefined,
+    securityAuditLogs: securityAuditStore.slice(0, 500),
+    adminNotifications: adminNotificationsStore.slice(0, 200),
+    inventoryMovements: inventoryMovementsStore.slice(0, 500),
+    mediaAssets: mediaAssetsStore,
+    analyticsEvents: linkedAnalyticsStoreRef ? linkedAnalyticsStoreRef.slice(0, 500) : undefined,
+    cmsBackups: backupSnapshotsStore.slice(0, 50),
     cashfree: exportCashfreeDurableState(),
     inventory: exportInventoryDurableState(),
     notifications: exportNotificationsDurableState(),
   };
 
-  try {
-    const dir = path.dirname(DB_STORAGE_FILE);
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true });
+  // Only write local JSON snapshot when Firestore is NOT the active engine
+  // (or as recovery backup when AUTH_DB_WRITE_RECOVERY_JSON !== 'false')
+  if (!getAdminFirestore() || process.env.AUTH_DB_WRITE_RECOVERY_JSON !== 'false') {
+    try {
+      const dir = path.dirname(DB_STORAGE_FILE);
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      // Atomic write-then-rename prevents partial/corrupted snapshot files on crash
+      const tmpFile = `${DB_STORAGE_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpFile, JSON.stringify(snapshot, null, 2), 'utf-8');
+      fs.renameSync(tmpFile, DB_STORAGE_FILE);
+    } catch {
+      // Ignore read-only filesystem errors in ephemeral containers
     }
-    // Atomic write-then-rename prevents partial/corrupted snapshot files on crash
-    const tmpFile = `${DB_STORAGE_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, DB_STORAGE_FILE);
-  } catch {
-    // Ignore read-only filesystem errors in ephemeral containers
   }
 
+  // Write-through to Server Admin Firestore when credentials/emulator are active
+  void syncSnapshotToFirestoreAsync(snapshot, false);
+
   return snapshot;
+}
+
+export async function persistDatabaseStateAsync(): Promise<PersistentDatabaseSnapshot> {
+  const snapshot = persistDatabaseState();
+  if (getAdminFirestore()) {
+    await syncSnapshotToFirestoreAsync(snapshot, true);
+  }
+  return snapshot;
+}
+
+export interface ServerFirestoreLayer {
+  repos: FirestoreRepositories;
+  payments: FirestorePaymentsRepository;
+  inventory: FirestoreInventoryRepository;
+  notifications: FirestoreNotificationsRepository;
+}
+
+export function getServerFirestoreLayer(): ServerFirestoreLayer | null {
+  const db = getAdminFirestore();
+  if (!db) return null;
+  return {
+    repos: createFirestoreRepositories(db),
+    payments: new FirestorePaymentsRepository(db),
+    inventory: new FirestoreInventoryRepository(db),
+    notifications: new FirestoreNotificationsRepository(db),
+  };
+}
+
+let firestoreSyncInFlight: Promise<void> | null = null;
+let firestoreSyncQueuedSnapshot: PersistentDatabaseSnapshot | null = null;
+
+async function syncSnapshotToFirestoreAsync(
+  snapshot: PersistentDatabaseSnapshot,
+  throwOnError = false
+): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) return;
+
+  if (firestoreSyncInFlight) {
+    firestoreSyncQueuedSnapshot = snapshot;
+    await firestoreSyncInFlight;
+    return;
+  }
+
+  firestoreSyncInFlight = (async () => {
+    try {
+      const collections: Array<{ name: string; items: Array<{ id: string }> }> = [
+        { name: 'users', items: snapshot.users },
+        { name: 'auth_sessions', items: snapshot.sessions },
+        { name: 'auth_tokens', items: snapshot.tokens },
+        { name: 'addresses', items: snapshot.addresses },
+        { name: 'author_applications', items: snapshot.authorApplications },
+        { name: 'reviews', items: snapshot.reviews },
+        { name: 'orders', items: snapshot.orders },
+        { name: 'manuscripts', items: snapshot.manuscripts },
+        ...(snapshot.books ? [{ name: 'books', items: snapshot.books }] : []),
+        ...(snapshot.articles ? [{ name: 'articles', items: snapshot.articles }] : []),
+        ...(snapshot.authors ? [{ name: 'cms_authors', items: snapshot.authors }] : []),
+        ...(snapshot.excerpts ? [{ name: 'cms_excerpts', items: snapshot.excerpts }] : []),
+        ...(snapshot.readingLists ? [{ name: 'cms_reading_lists', items: snapshot.readingLists }] : []),
+        ...(snapshot.promotions ? [{ name: 'cms_promotions', items: snapshot.promotions }] : []),
+        ...(snapshot.inquiries ? [{ name: 'inquiries', items: snapshot.inquiries }] : []),
+        ...(snapshot.subscribers ? [{ name: 'newsletter', items: snapshot.subscribers }] : []),
+        ...(snapshot.securityAuditLogs ? [{ name: 'security_audit_logs', items: snapshot.securityAuditLogs }] : []),
+        ...(snapshot.adminNotifications ? [{ name: 'admin_notifications', items: snapshot.adminNotifications }] : []),
+        ...(snapshot.inventoryMovements ? [{ name: 'inventory_movements', items: snapshot.inventoryMovements }] : []),
+        ...(snapshot.mediaAssets ? [{ name: 'media_assets', items: snapshot.mediaAssets }] : []),
+        ...(snapshot.analyticsEvents ? [{ name: 'analytics_events', items: snapshot.analyticsEvents }] : []),
+        ...(snapshot.cmsBackups
+          ? [
+              {
+                name: 'cms_backups',
+                items: snapshot.cmsBackups.map((b) => ({ ...b, id: b.snapshotId })),
+              },
+            ]
+          : []),
+        ...(snapshot.notifications ? [{ name: 'notifications', items: snapshot.notifications }] : []),
+      ];
+
+      const ops: Array<{ col: string; id: string; data: Record<string, unknown> }> = [];
+      for (const group of collections) {
+        for (const item of group.items) {
+          if (item && typeof item.id === 'string' && item.id.trim()) {
+            ops.push({
+              col: group.name,
+              id: item.id.trim(),
+              data: stripUndefinedDeep(item as unknown as Record<string, unknown>),
+            });
+          }
+        }
+      }
+      if (snapshot.siteConfig) {
+        ops.push({
+          col: 'site_config',
+          id: 'public',
+          data: stripUndefinedDeep(snapshot.siteConfig as unknown as Record<string, unknown>),
+        });
+      }
+      if (snapshot.cashfree?.payments) {
+        for (const p of snapshot.cashfree.payments) {
+          if (p && typeof p.orderId === 'string' && p.orderId.trim()) {
+            ops.push({
+              col: 'cashfree_payments',
+              id: p.orderId.trim(),
+              data: stripUndefinedDeep(p as unknown as Record<string, unknown>),
+            });
+          }
+        }
+      }
+      if (snapshot.inventory?.transactions) {
+        for (const tx of snapshot.inventory.transactions) {
+          if (tx && typeof tx.id === 'string' && tx.id.trim()) {
+            ops.push({
+              col: 'inventory_transactions',
+              id: tx.id.trim(),
+              data: stripUndefinedDeep(tx as unknown as Record<string, unknown>),
+            });
+          }
+        }
+      }
+
+      const CHUNK = 400;
+      for (let i = 0; i < ops.length; i += CHUNK) {
+        const batch = db.batch();
+        for (const op of ops.slice(i, i + CHUNK)) {
+          batch.set(db.collection(op.col).doc(op.id), op.data, { merge: true });
+        }
+        await batch.commit();
+      }
+    } catch (err) {
+      if (throwOnError) throw err;
+    } finally {
+      firestoreSyncInFlight = null;
+      const queued = firestoreSyncQueuedSnapshot;
+      firestoreSyncQueuedSnapshot = null;
+      if (queued) {
+        void syncSnapshotToFirestoreAsync(queued, false);
+      }
+    }
+  })();
+
+  await firestoreSyncInFlight;
+}
+
+/**
+ * Hydrates in-memory stores from Firestore on server startup when Admin
+ * Firestore credentials or FIRESTORE_EMULATOR_HOST are available.
+ */
+export async function hydrateStoresFromFirestoreAsync(): Promise<{
+  hydrated: boolean;
+  collectionsLoaded: number;
+}> {
+  const layer = getServerFirestoreLayer();
+  if (!layer) {
+    return { hydrated: false, collectionsLoaded: 0 };
+  }
+
+  const probe = await verifyAdminFirestoreReadWrite();
+  if (!probe.capable) {
+    return { hydrated: false, collectionsLoaded: 0 };
+  }
+
+  const [
+    users,
+    sessions,
+    tokens,
+    addresses,
+    authorApps,
+    reviews,
+    orders,
+    manuscripts,
+    books,
+    articles,
+    authors,
+    excerpts,
+    readingLists,
+    promotions,
+    inquiries,
+    subscribers,
+    auditLogs,
+    adminNotifs,
+    invMovements,
+    mediaAssets,
+    analyticsEvents,
+    cmsBackups,
+    siteConfig,
+    notifications,
+    paymentsSnap,
+    invTxSnap,
+  ] = await Promise.all([
+    layer.repos.users.listAll(),
+    layer.repos.sessions.listAll(),
+    layer.repos.tokens.listAll(),
+    layer.repos.addresses.listAll(),
+    layer.repos.authorApplications.listAll(),
+    layer.repos.reviews.listAll(),
+    layer.repos.orders.listAll(),
+    layer.repos.manuscripts.listAll(),
+    layer.repos.books.listAll(),
+    layer.repos.articles.listAll(),
+    layer.repos.authors.listAll(),
+    layer.repos.excerpts.listAll(),
+    layer.repos.readingLists.listAll(),
+    layer.repos.promotions.listAll(),
+    layer.repos.inquiries.listAll(),
+    layer.repos.subscribers.listAll(),
+    layer.repos.securityAuditLogs.listAll(),
+    layer.repos.adminNotifications.listAll(),
+    layer.repos.inventoryMovements.listAll(),
+    layer.repos.mediaAssets.listAll(),
+    layer.repos.analyticsEvents.listAll(),
+    layer.repos.cmsBackups.listAll(),
+    layer.repos.siteConfig.getPublicConfig(),
+    layer.repos.db.collection('notifications').limit(1000).get(),
+    layer.repos.db.collection('cashfree_payments').limit(1000).get(),
+    layer.repos.db.collection('inventory_transactions').limit(1000).get(),
+  ]);
+
+  if (users.length > 0) mergeById(usersStore, users);
+  if (sessions.length > 0) mergeById(sessionsStore, sessions);
+  if (tokens.length > 0) mergeById(tokensStore, tokens);
+  if (addresses.length > 0) mergeById(addressesStore, addresses);
+  if (authorApps.length > 0) mergeById(authorApplicationsStore, authorApps);
+  if (reviews.length > 0) mergeById(reviewsStore, reviews);
+  if (orders.length > 0 && linkedOrdersStoreRef) mergeById(linkedOrdersStoreRef, orders);
+  if (manuscripts.length > 0 && linkedManuscriptsStoreRef) mergeById(linkedManuscriptsStoreRef, manuscripts);
+  if (books.length > 0 && linkedBooksStoreRef) mergeById(linkedBooksStoreRef, books);
+  if (articles.length > 0 && linkedArticlesStoreRef) mergeById(linkedArticlesStoreRef, articles);
+  if (authors.length > 0 && linkedAuthorsStoreRef) mergeById(linkedAuthorsStoreRef, authors);
+  if (excerpts.length > 0 && linkedExcerptsStoreRef) mergeById(linkedExcerptsStoreRef, excerpts);
+  if (readingLists.length > 0 && linkedReadingListsStoreRef) mergeById(linkedReadingListsStoreRef, readingLists);
+  if (promotions.length > 0) mergeById(promotionsStore, promotions);
+  if (inquiries.length > 0 && linkedInquiriesStoreRef) mergeById(linkedInquiriesStoreRef, inquiries);
+  if (subscribers.length > 0 && linkedSubscribersStoreRef) mergeById(linkedSubscribersStoreRef, subscribers);
+  if (auditLogs.length > 0) mergeById(securityAuditStore, auditLogs);
+  if (adminNotifs.length > 0) mergeById(adminNotificationsStore, adminNotifs);
+  if (invMovements.length > 0) mergeById(inventoryMovementsStore, invMovements);
+  if (mediaAssets.length > 0) mergeById(mediaAssetsStore, mediaAssets);
+  if (analyticsEvents.length > 0 && linkedAnalyticsStoreRef) mergeById(linkedAnalyticsStoreRef, analyticsEvents);
+  if (cmsBackups.length > 0) {
+    for (const b of cmsBackups) {
+      if (!backupSnapshotsStore.some((existing) => existing.snapshotId === b.snapshotId)) {
+        backupSnapshotsStore.push(b);
+      }
+    }
+  }
+  if (siteConfig) siteConfigStore.published = siteConfig;
+
+  if (!notifications.empty) {
+    hydrateNotificationsDurableState(
+      notifications.docs.map((d) => d.data() as NotificationOutboxRecord)
+    );
+  }
+  if (!paymentsSnap.empty) {
+    hydrateCashfreeDurableState({
+      payments: paymentsSnap.docs.map((d) => d.data() as CashfreeOrderPaymentRecord),
+    });
+  }
+  if (!invTxSnap.empty) {
+    hydrateInventoryDurableState({
+      transactions: invTxSnap.docs.map((d) => d.data() as InventoryTransactionRecord),
+    });
+  }
+
+  ensureBootstrappedOwnerAdmin();
+  return { hydrated: true, collectionsLoaded: 26 };
 }
 
 function buildStatusSummaryPayload(probe: LiveFirestoreProbeResult | null) {
   const cfState = exportCashfreeDurableState();
   const invState = exportInventoryDurableState();
   const notifState = exportNotificationsDurableState();
+  const adminStatus = getAdminFirestoreAccessStatus();
+  const engine = getActivePersistenceEngine();
+  const serverFirestoreActive = engine === 'firebase-firestore';
+
   return {
-    connected: probe ? probe.reachable : false,
+    connected: serverFirestoreActive,
+    engine,
+    persistenceMode: serverFirestoreActive
+      ? 'server-admin-firestore'
+      : 'local-json-snapshot-with-client-firestore-sync',
+    firebaseAuth: {
+      configured: Boolean(firebaseConfig.apiKey && firebaseConfig.projectId),
+      adminIdTokenVerifierReady: adminStatus.authReady,
+      authDomain: firebaseConfig.authDomain,
+    },
+    firestoreConnectivity: {
+      reachable: probe ? probe.reachable : false,
+      httpStatus: probe ? probe.httpStatus : null,
+      latencyMs: probe ? probe.latencyMs : null,
+      checkedAt: probe ? probe.checkedAt : null,
+      endpoint: probe ? probe.endpoint : null,
+      error: probe?.error || null,
+    },
+    adminSdk: {
+      initialized: adminStatus.adminAppInitialized,
+      authReady: adminStatus.authReady,
+      firestoreReady: adminStatus.firestoreReady,
+      credentialSource: adminStatus.credentialSource,
+      emulatorHost: adminStatus.emulatorHost,
+      error: adminStatus.lastReadWriteError,
+      setupRequirement: adminStatus.setupRequirement,
+    },
+    serverReadWrite: {
+      capable: adminStatus.serverReadWriteCapable,
+      mode: serverFirestoreActive ? 'firestore-admin-sdk' : 'local-json-file',
+      lastCheckedAt: adminStatus.lastReadWriteCheckAt,
+      error: adminStatus.lastReadWriteError,
+    },
+    // Backward-compatible flat fields reflecting true state (never faked)
     firestoreReachable: probe ? probe.reachable : false,
     firestoreLatencyMs: probe ? probe.latencyMs : null,
     probeHttpStatus: probe ? probe.httpStatus : null,
     lastProbeAt: probe ? probe.checkedAt : null,
     probeError: probe?.error || null,
-    engine: 'firebase-firestore',
-    persistenceMode: 'client-firestore-with-hardened-rules-and-atomic-server-sync',
-    adminSdkStatus: 'id-token-verifier-active-no-iam-required',
+    adminSdkStatus: adminStatus.firestoreReady
+      ? adminStatus.serverReadWriteCapable
+        ? `firestore-admin-active (${adminStatus.credentialSource})`
+        : `firestore-admin-unverified (${adminStatus.lastReadWriteError || 'read/write failed'})`
+      : 'id-token-verifier-only (no server firestore credentials)',
     projectId: firebaseConfig.projectId,
     firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
     authDomain: firebaseConfig.authDomain,
@@ -416,7 +794,12 @@ export function getDatabaseStatusSummary() {
 }
 
 export async function getDatabaseStatusSummaryAsync(forceRefresh = false) {
-  const probe = await probeLiveFirestoreConnectivity(forceRefresh);
+  const [probe] = await Promise.all([
+    probeLiveFirestoreConnectivity(forceRefresh),
+    getAdminFirestore() || forceRefresh
+      ? verifyAdminFirestoreReadWrite()
+      : Promise.resolve(null),
+  ]);
   return buildStatusSummaryPayload(probe);
 }
 
@@ -439,7 +822,7 @@ export interface VerifiedGoogleIdentity {
  * Never calls IAM-dependent Admin APIs (getFirestore, getUser, verifyIdToken(token, true)).
  */
 function getIamFreeAdminAuth() {
-  const adminApp = getAdminApps().length
+  const adminApp = getAdminApps().some((a) => a.name === '[DEFAULT]')
     ? getAdminApp()
     : initializeAdminApp({ projectId: firebaseConfig.projectId });
   return getAdminAuth(adminApp);

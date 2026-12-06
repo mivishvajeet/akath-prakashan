@@ -1,11 +1,10 @@
 # Akath Prakashan — Repository Audit & Engineering Status Report
 
-> **Last Verified**: 2026-12-05  
+> **Last Verified**: 2026-12-06  
 > **Firebase Project**: `coral-cursor-8fx4d`  
 > **Firestore Database**: `ai-studio-akathprakashan-d885a1fd-1951-4f15-bdee-2d07b6d9f5bb`  
 > **Storage Bucket**: `coral-cursor-8fx4d.firebasestorage.app`  
 > **Bootstrapped Owner Admin**: `vishudhawle11111@gmail.com`  
-> **Workspace Note**: This workspace container is not initialized as a local `.git` repository (`git status` returns `not a git repository`).
 
 ---
 
@@ -65,12 +64,13 @@
 
 ### Category C — Missing or Not Connected
 
-- **Optional Server-Side `firebase-admin` Firestore Repositories (User-Owned GCP Only)**
-  - Intentionally not used so the app works reliably out of the box on both Google-hosted Starter Tier and User-Owned Firebase projects without IAM `7 PERMISSION_DENIED` errors. If `coral-cursor-8fx4d` is upgraded to a user-owned GCP project with `roles/datastore.user`, server-side `runTransaction` Firestore repositories can be added cleanly later.
+- **Server-Side Admin Firestore Credentials in This Environment**
+  - `src/server/firestoreAdmin.ts`, `src/server/firestoreRepositories.ts`, `src/server/firestoreCommerce.ts`, and `src/server/firestoreMigration.ts` are implemented and wired into `cloudPersistence.ts` and `server.ts`.
+  - In this local environment, `GOOGLE_APPLICATION_CREDENTIALS`, `FIREBASE_SERVICE_ACCOUNT_JSON`, and `FIRESTORE_EMULATOR_HOST` are unset, and `firebase` / `gcloud` CLIs are not installed. Therefore, `/api/db/status` honestly reports `engine: "local-json-snapshot"`, `connected: false`, and `serverReadWrite.capable: false` until service-account credentials (with `roles/datastore.user` on `coral-cursor-8fx4d`) or `FIRESTORE_EMULATOR_HOST` are supplied.
 - **Automated Scheduled Firestore Backups & Point-in-Time Recovery (PITR)**
   - Requires Google Cloud / Firebase Blaze project configuration outside the application container.
 - **Browser E2E Tests (Playwright/Cypress)**
-  - Backend integration (`scripts/verify-all.ts`) and unit/service tests (`tests/backend-services.test.ts`) exist, but headless Playwright browser E2E flows (checkout UI, Firebase Auth popup/OTP, manuscript upload) are not yet added.
+  - Backend integration (`scripts/verify-all.ts`) and unit/service/repository tests (`tests/backend-services.test.ts`, `tests/firestore-repositories.test.ts`) exist, but headless Playwright browser E2E flows are not yet added.
 
 ---
 
@@ -105,16 +105,15 @@
 
 ---
 
-## 4. Actual Executed Verification Results
+## 4. Actual Executed Verification Results (2026-12-06)
 
 | Check | Command / Tool | Result |
 |---|---|---|
-| Production Build | `compile_applet` (`vite build`) | **PASS** (0 errors) |
-| TypeScript Typecheck | `lint_applet` (`tsc --noEmit`) | **PASS** (0 errors) |
-| Firestore Rules Lint | `npx eslint firestore.rules` | **PASS** (0 errors) |
-| Vitest Backend & Schema-Parity Suite | `npx vitest run` | **PASS — 19 / 19 tests passed** |
-| Full End-to-End API & UI Verification | `npx tsx scripts/verify-all.ts` | **PASS — 103 / 103 checks passed** |
-| Live Firestore Connectivity Probe | `GET /api/db/status?refresh=1` | **PASS** — `connected: true`, `firestoreReachable: true`, `adminSdkStatus: "id-token-verifier-active-no-iam-required"` |
+| TypeScript Typecheck | `npm run lint` (`tsc --noEmit`) | **PASS** (0 errors) |
+| Vitest Suite (Storefront, Backend Services, Firestore Repositories) | `npx vitest run` | **PASS — 26 / 26 tests passed** (3 files: `storefront-utils.test.ts` 2/2, `firestore-repositories.test.ts` 5/5, `backend-services.test.ts` 19/19) |
+| Firebase Emulator Suite (Live Firestore Emulator) | `npx firebase-tools emulators:exec --only firestore --project coral-cursor-8fx4d "npx vitest run tests/firestore-repositories.test.ts"` | **PASS — 5 / 5 tests passed** (CRUD, ownership, concurrent `runTransaction` reservations, webhook idempotency, JSON migration & restart persistence) |
+| Production Build | `npm run build` (`vite build`) | **PASS** (built in 1.03s) |
+| Server-Side Admin Firestore Migration & Status | `src/server/firestoreAdmin.ts`, `src/server/firestoreMigration.ts`, `scripts/migrate-json-to-firestore.ts` | Implemented; `/api/db/status` reports `engine: "local-json-snapshot"` until `GOOGLE_APPLICATION_CREDENTIALS` or `FIRESTORE_EMULATOR_HOST` is set |
 
 ---
 

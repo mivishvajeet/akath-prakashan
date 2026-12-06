@@ -1,4 +1,13 @@
 import crypto from 'node:crypto';
+import { getAdminFirestore } from './firestoreAdmin';
+import { FirestoreNotificationsRepository } from './firestoreCommerce';
+
+async function syncNotificationToFirestore(record: NotificationOutboxRecord): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) return;
+  const repo = new FirestoreNotificationsRepository(db);
+  await repo.saveNotification(record);
+}
 
 export type NotificationEventType =
   | 'order_created'
@@ -216,6 +225,7 @@ export async function dispatchBilingualNotifications(input: {
       emailRec.failureReason = 'Email provider credentials not configured — queued in Admin Outbox.';
     }
     notificationsOutboxStore.unshift(emailRec);
+    await syncNotificationToFirestore(emailRec);
     created.push(emailRec);
   }
 
@@ -250,6 +260,7 @@ export async function dispatchBilingualNotifications(input: {
       waRec.failureReason = 'WhatsApp Cloud API not configured — use 1-click fallback link.';
     }
     notificationsOutboxStore.unshift(waRec);
+    await syncNotificationToFirestore(waRec);
     created.push(waRec);
   }
 
@@ -298,6 +309,7 @@ export async function retryNotificationById(
       rec.failureReason = 'Awaiting Meta WhatsApp Cloud API credentials — use fallback link.';
     }
   }
+  await syncNotificationToFirestore(rec);
   return rec;
 }
 

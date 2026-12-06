@@ -100,11 +100,19 @@ import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   initDatabasePersistence,
   persistDatabaseState,
+  persistDatabaseStateAsync,
   getDatabaseStatusSummary,
   getDatabaseStatusSummaryAsync,
+  getServerFirestoreLayer,
+  hydrateStoresFromFirestoreAsync,
   verifyFirebaseGoogleIdentity,
   mergeCloudBundleIntoServer,
 } from './src/server/cloudPersistence';
+import {
+  getAdminFirestore,
+  getAdminFirestoreAccessStatus,
+} from './src/server/firestoreAdmin';
+import { migrateJsonSnapshotToFirestore } from './src/server/firestoreMigration';
 import {
   phoneOtpRequestSchema,
   phoneOtpVerifySchema,
@@ -530,8 +538,12 @@ initDatabasePersistence({
   manuscriptsStore,
   booksStore,
   articlesStore,
+  authorsStore,
+  excerptsStore,
+  readingListsStore,
   inquiriesStore,
   subscribersStore,
+  analyticsStore,
 });
 
 function sanitizeText(input: unknown, maxLen = 2000): string {
@@ -2384,6 +2396,32 @@ app.get('/api/db/status', async (req: Request, res: Response) => {
   res.json(summary);
 });
 
+app.post(
+  '/api/admin/migrate-to-firestore',
+  requirePermission('admin:dashboard'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const db = getAdminFirestore();
+    if (!db) {
+      const accessStatus = getAdminFirestoreAccessStatus();
+      return res.status(503).json({
+        error: 'Server-side Admin Firestore is not configured in this environment.',
+        setupRequirement: accessStatus.setupRequirement,
+        adminSdk: accessStatus,
+      });
+    }
+
+    const dryRun = Boolean(req.body?.dryRun);
+    const snapshot = persistDatabaseState();
+    const report = await migrateJsonSnapshotToFirestore({
+      db,
+      snapshotOverride: dryRun ? snapshot : undefined,
+      dryRun,
+    });
+
+    res.status(report.status === 'failed' ? 500 : 200).json(report);
+  }
+);
+
 // ============================================================================
 // PUBLIC CATALOGUE & EDITORIAL API
 // ============================================================================
@@ -2803,7 +2841,7 @@ app.get(
 app.post(
   '/api/account/addresses',
   requirePermission('account:addresses'),
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     const user = req.authUser!;
     const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
 
@@ -2859,7 +2897,24 @@ app.post(
       updatedAt: nowIso,
     };
 
+    const fsLayer = getServerFirestoreLayer();
+    if (fsLayer) {
+      try {
+        await fsLayer.repos.addresses.upsertAddress(newAddr, {
+          userId: user.id,
+          isAdmin: user.role === 'admin',
+        });
+      } catch (err) {
+        res.status(503).json({
+          error: err instanceof Error ? err.message : 'Firestore address write failed',
+          code: 'FIRESTORE_WRITE_FAILED',
+        });
+        return;
+      }
+    }
+
     addressesStore.unshift(newAddr);
+    persistDatabaseState();
     res.status(201).json({ address: newAddr });
   }
 );
@@ -4401,6 +4456,30 @@ app.post('/api/payments/create', async (req: AuthenticatedRequest, res: Response
   }
 
   // Reserve stock atomically for 15-minute UPI payment window
+  const fsLayer = getServerFirestoreLayer();
+  if (fsLayer) {
+    try {
+      const txReserve = await fsLayer.inventory.reserveStock({
+        orderId: order.id,
+        items: order.items.map((i) => ({ bookId: i.bookId, quantity: i.approvedQuantity })),
+        actorId: req.authUser?.id,
+      });
+      if (!txReserve.ok) {
+        res.status(409).json({
+          error: txReserve.reason || 'Insufficient stock available for this order.',
+          code: 'INSUFFICIENT_STOCK',
+        });
+        return;
+      }
+    } catch (err) {
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'Firestore inventory reservation failed',
+        code: 'FIRESTORE_TRANSACTION_FAILED',
+      });
+      return;
+    }
+  }
+
   const reserveRes = reserveStockForOrder(
     order.id,
     order.items.map((i) => ({ bookId: i.bookId, quantity: i.approvedQuantity })),
@@ -4436,6 +4515,13 @@ app.post('/api/payments/create', async (req: AuthenticatedRequest, res: Response
       action: 'CASHFREE_UPI_SESSION_CREATED',
       note: `Cashfree UPI (${channel}) session ${cfSession.cfOrderId} initiated (${cfSession.mode}).`,
     });
+
+    if (fsLayer) {
+      await fsLayer.payments.savePayment(cfSession);
+      await persistDatabaseStateAsync();
+    } else {
+      persistDatabaseState();
+    }
 
     res.status(201).json({
       paymentId: cfSession.id,
@@ -4623,6 +4709,31 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
     ['FAILED', 'USER_DROPPED', 'VOID'].includes(paymentStatusRaw);
 
   if (isSuccess) {
+    const fsLayer = getServerFirestoreLayer();
+    if (fsLayer) {
+      const eventClaim = await fsLayer.payments.claimWebhookEvent({
+        eventId: cfPaymentId || `${order.id}:${eventType}:${order.updatedAt}`,
+        orderId: order.id,
+        eventType,
+      });
+      if (eventClaim.alreadyProcessed) {
+        res.status(200).json({
+          received: true,
+          idempotentReplay: true,
+          orderId: order.id,
+          paymentStatus: 'success',
+          fulfillmentStatus: order.orderStatus,
+        });
+        return;
+      }
+      await fsLayer.inventory.commitReservedStock({
+        orderId: order.id,
+        items: order.items.map((i) => ({ bookId: i.bookId, quantity: i.approvedQuantity })),
+        idempotencyKey: cfPaymentId || `${order.id}:${eventType}`,
+        actorId: 'cashfree_webhook',
+      });
+    }
+
     if (order.paymentStatus !== 'verified') {
       const commitRes = commitReservedStockForOrder(
         order.id,
@@ -4670,6 +4781,16 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
         paymentRec.cfPaymentId = finalRef;
         paymentRec.verifiedAt = nowIso;
         paymentRec.updatedAt = nowIso;
+        if (fsLayer) {
+          await fsLayer.payments.savePayment(paymentRec);
+        }
+      }
+
+      if (fsLayer) {
+        await fsLayer.repos.orders.upsert(order);
+        await persistDatabaseStateAsync();
+      } else {
+        persistDatabaseState();
       }
 
       void dispatchBilingualNotifications({
@@ -7239,6 +7360,11 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
+
+  await hydrateStoresFromFirestoreAsync().catch(() => ({
+    hydrated: false,
+    collectionsLoaded: 0,
+  }));
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Akath Prakashan Server running on http://localhost:${PORT}`);
