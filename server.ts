@@ -101,6 +101,7 @@ import {
   initDatabasePersistence,
   persistDatabaseState,
   getDatabaseStatusSummary,
+  getDatabaseStatusSummaryAsync,
   verifyFirebaseGoogleIdentity,
   mergeCloudBundleIntoServer,
 } from './src/server/cloudPersistence';
@@ -527,6 +528,10 @@ const TECHNICAL_AUDIT_SUMMARY = PHASE_0_AUDIT_REPORT;
 initDatabasePersistence({
   ordersStore,
   manuscriptsStore,
+  booksStore,
+  articlesStore,
+  inquiriesStore,
+  subscribersStore,
 });
 
 function sanitizeText(input: unknown, maxLen = 2000): string {
@@ -2373,8 +2378,10 @@ app.post(
   }
 );
 
-app.get('/api/db/status', (_req: Request, res: Response) => {
-  res.json(getDatabaseStatusSummary());
+app.get('/api/db/status', async (req: Request, res: Response) => {
+  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+  const summary = await getDatabaseStatusSummaryAsync(forceRefresh);
+  res.json(summary);
 });
 
 // ============================================================================

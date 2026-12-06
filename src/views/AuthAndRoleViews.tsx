@@ -2680,6 +2680,11 @@ export const AuthorPortalView: React.FC<{
       return;
     }
     setMyApplications((prev) => [data.application, ...prev]);
+    if (data.application) {
+      void import('../firebase/client')
+        .then((m) => m.syncAuthorApplicationToCloud(data.application))
+        .catch(() => {});
+    }
     setFeedbackBanner({
       type: 'success',
       text:

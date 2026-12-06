@@ -46,12 +46,8 @@ export function getCashfreeConfig() {
     : 'sandbox';
   const clientId = (process.env.CASHFREE_CLIENT_ID || '').trim();
   const clientSecret = (process.env.CASHFREE_CLIENT_SECRET || '').trim();
-  const webhookSecret = (
-    process.env.CASHFREE_WEBHOOK_SECRET ||
-    clientSecret ||
-    process.env.PAYMENT_WEBHOOK_SECRET ||
-    ''
-  ).trim();
+  // Strictly require dedicated CASHFREE_WEBHOOK_SECRET — never silently substitute another secret
+  const webhookSecret = (process.env.CASHFREE_WEBHOOK_SECRET || '').trim();
   const apiVersion = (process.env.CASHFREE_API_VERSION || '2026-01-01').trim();
   const baseUrl =
     env === 'production'
@@ -380,4 +376,41 @@ export function getLatestPaymentForOrder(
   orderId: string
 ): CashfreeOrderPaymentRecord | undefined {
   return cashfreePaymentsStore.find((p) => p.orderId === orderId);
+}
+
+export function exportCashfreeDurableState(): {
+  payments: CashfreeOrderPaymentRecord[];
+  processedEvents: Array<[string, number]>;
+} {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const freshEvents: Array<[string, number]> = [];
+  for (const [k, ts] of processedCashfreeEvents.entries()) {
+    if (ts >= cutoff) freshEvents.push([k, ts]);
+  }
+  return {
+    payments: cashfreePaymentsStore.slice(0, 1000),
+    processedEvents: freshEvents.slice(-2000),
+  };
+}
+
+export function hydrateCashfreeDurableState(state?: {
+  payments?: CashfreeOrderPaymentRecord[];
+  processedEvents?: Array<[string, number]>;
+}): void {
+  if (!state) return;
+  if (Array.isArray(state.payments)) {
+    for (const p of state.payments) {
+      if (p && typeof p.id === 'string' && !cashfreePaymentsStore.some((x) => x.id === p.id)) {
+        cashfreePaymentsStore.push(p);
+      }
+    }
+  }
+  if (Array.isArray(state.processedEvents)) {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    for (const entry of state.processedEvents) {
+      if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'number' && entry[1] >= cutoff) {
+        processedCashfreeEvents.set(entry[0], entry[1]);
+      }
+    }
+  }
 }

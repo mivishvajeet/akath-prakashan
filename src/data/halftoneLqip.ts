@@ -6,7 +6,7 @@ export const HALFTONE_LQIP: Record<string, string> = {
   "courtyard-writer": "data:image/webp;base64,UklGRm4AAABXRUJQVlA4IGIAAABwBACdASoYAA4APt1cpkyopSOiMAgBEBuJbACdMoR3ACWQkeEd6Dh3XD8kAAD+2U8VCr28Prx9Q2fQHZ+poqZP38i2QX97U+U6uQOwg/2omzD7Ip4b/C+iDzNUvyW6L0AAAA==",
   "deccan-night-footer": "data:image/webp;base64,UklGRlgAAABXRUJQVlA4IEwAAADQAwCdASoYAA4APt1cpkyopSOiMAgBEBuJYwC7ACKlpYnRuYdXRKAA/uxZssZZwLkYfKZC+N+2D/0RA87WBtWymlyTb5WsaBK9AAAA",
   "golden-fort-sun": "data:image/webp;base64,UklGRnYAAABXRUJQVlA4IGoAAAAQBACdASoYAA4APt1cpkyopSOiMAgBEBuJagCdMoADg5R2zh5eXSQqQAD2MEx19oTglu8Zj6vS+HxgBPmibJ+9337lqJKtuPvgot3XkcsPF1Jhf1Zv2at+Hbv5Y6KPzbOtK/vR5GBhAAAA",
-  "heritage-tram": "data:image/webp;base64,UklGRnoAAABXRUJQVlA4IG4AAABQBACdASoYAA4APt1epkyopSOiMAgBEBuJYgCdMoCGAB0xofkyySzjDcsAAP6n968QumpsOo84rW1ZrX3WBLzMn58wWugbWstseh6MgoxtqHpp05LLfzWPrGAH6qgERjH2YmJ05No1PoRgFkAAAA==",
+  "heritage-tram": "data:image/webp;base64,UklGRn4AAABXRUJQVlA4IHIAAADQAwCdASoYAA4APtFYpEuoJSOhsAgBABoJQBOmUAA0Sl/ZQYlzf9AA/qjLzV4m3oMQnWI2RrZRDzlKSWSg1K42fW/+NOQJFMw5zarWSwf8VbaHDYCJnNCmloczYRNgYnZEzC2eWFU6cm0bp/ZxgPAAAAA=",
   "hero-archway": "data:image/webp;base64,UklGRnAAAABXRUJQVlA4IGQAAADwAwCdASoYAA4APt1apkyopSOiMAgBEBuJagCdABdYsvetNQfTE1EcAL/o9Lnas8qVaC8IyxtUMBI1rza+44mt/c/MOaoeC8FdWHe2g20W70adFmSraEbYwjJJv1OA825s6AAA",
   "himalayan-peaks": "data:image/webp;base64,UklGRmoAAABXRUJQVlA4IF4AAAAQBACdASoYAA4APt1apkyopSOiMAgBEBuJQBOmUABfeJe9wBJrsm0aTAD9p3NJP3OxCOkkXSbz+654T4l3nE7eNa/D+6CRRtPT8XXXbMH16KaqmRWB/pxS3mgwAAAA",
   "jatayu-hills": "data:image/webp;base64,UklGRmQAAABXRUJQVlA4IFgAAABQBACdASoYAA4APt1gqU2opaQiMAgBEBuJQBOmUABsDr1Fx7mz4yLTSthgAPKZPGa67OmgJxmGfDnUFeiGWeHlqmFn4Qm/Z8/vev98bkd7jfHqPqTDIAAA",

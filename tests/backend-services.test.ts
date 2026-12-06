@@ -12,6 +12,8 @@ import {
   computeCashfreeWebhookSignature,
   verifyCashfreeWebhookSignature,
   createCashfreeUpiSession,
+  exportCashfreeDurableState,
+  hydrateCashfreeDurableState,
 } from '../src/server/cashfreeService';
 import {
   reserveStockForOrder,
@@ -21,13 +23,28 @@ import {
   recordManualInventoryAdjustment,
   getLowStockBooks,
   inventoryTransactionsLedger,
+  exportInventoryDurableState,
+  hydrateInventoryDurableState,
 } from '../src/server/inventoryService';
 import {
   dispatchBilingualNotifications,
   retryNotificationById,
   notificationsOutboxStore,
+  exportNotificationsDurableState,
+  hydrateNotificationsDurableState,
 } from '../src/server/notificationService';
-import { INITIAL_BOOKS } from '../src/data/seedData';
+import { verifyFirebaseGoogleIdentity } from '../src/server/cloudPersistence';
+import {
+  buildCartSessionPayload,
+  buildOrderPayload,
+  buildManuscriptPayload,
+  buildAuthorApplicationPayload,
+  buildBookEditionPayload,
+  buildEditorialArticlePayload,
+  buildSiteConfigPayload,
+  buildBookReviewPayload,
+} from '../src/firebase/client';
+import { INITIAL_BOOKS, INITIAL_ARTICLES } from '../src/data/seedData';
 
 describe('Zod Validation Schemas (Indian Phone, OTP, Cashfree UPI, Manuscripts)', () => {
   it('accepts valid +91 and 10-digit Indian mobile numbers and rejects invalid ones', () => {
@@ -344,3 +361,288 @@ describe('Firestore Security Rules Hardening Audit (security_spec.md Dirty-Dozen
     expect(rulesText).toContain('allow delete: if false;');
   });
 });
+
+describe('Security Hardening, Race Protection & Durable State Persistence', () => {
+  it('strictly isolates CASHFREE_WEBHOOK_SECRET and never falls back to PAYMENT_WEBHOOK_SECRET or CASHFREE_CLIENT_SECRET', () => {
+    const prevCfWebhook = process.env.CASHFREE_WEBHOOK_SECRET;
+    const prevCfClient = process.env.CASHFREE_CLIENT_SECRET;
+    const prevLegacy = process.env.PAYMENT_WEBHOOK_SECRET;
+
+    try {
+      delete process.env.CASHFREE_WEBHOOK_SECRET;
+      process.env.CASHFREE_CLIENT_SECRET = 'cf_client_secret_must_not_be_used';
+      process.env.PAYMENT_WEBHOOK_SECRET = 'legacy_webhook_secret_must_not_be_used';
+
+      const rawBody = JSON.stringify({ type: 'PAYMENT_SUCCESS_WEBHOOK', order: 'iso-1' });
+      const ts = String(Date.now());
+      const sigUsingClient = computeCashfreeWebhookSignature(
+        ts,
+        rawBody,
+        process.env.CASHFREE_CLIENT_SECRET
+      );
+
+      const res = verifyCashfreeWebhookSignature({
+        signature: sigUsingClient,
+        timestamp: ts,
+        rawBody,
+      });
+      expect(res.ok).toBe(false);
+      expect(res.reason).toContain('CASHFREE_WEBHOOK_SECRET');
+    } finally {
+      if (prevCfWebhook !== undefined) process.env.CASHFREE_WEBHOOK_SECRET = prevCfWebhook;
+      else delete process.env.CASHFREE_WEBHOOK_SECRET;
+      if (prevCfClient !== undefined) process.env.CASHFREE_CLIENT_SECRET = prevCfClient;
+      else delete process.env.CASHFREE_CLIENT_SECRET;
+      if (prevLegacy !== undefined) process.env.PAYMENT_WEBHOOK_SECRET = prevLegacy;
+      else delete process.env.PAYMENT_WEBHOOK_SECRET;
+    }
+  });
+
+  it('prevents overselling under simultaneous low-stock purchase race (5 buyers vs 3 copies)', () => {
+    const raceBooks = structuredClone(INITIAL_BOOKS).slice(0, 1);
+    raceBooks[0].id = 'book-race-test-1';
+    raceBooks[0].stock = 3;
+
+    const orderIds = ['ord-race-1', 'ord-race-2', 'ord-race-3', 'ord-race-4', 'ord-race-5'];
+    const results = orderIds.map((oid) =>
+      reserveStockForOrder(oid, [{ bookId: raceBooks[0].id, quantity: 1 }], raceBooks)
+    );
+
+    const succeeded = results.filter((r) => r.ok);
+    const rejected = results.filter((r) => !r.ok);
+
+    expect(succeeded.length).toBe(3);
+    expect(rejected.length).toBe(2);
+    expect(getAvailableStock(raceBooks[0])).toBe(0);
+
+    // Clean up reservations
+    for (const oid of orderIds) {
+      releaseStockReservationForOrder(oid, raceBooks);
+    }
+    expect(getAvailableStock(raceBooks[0])).toBe(3);
+  });
+
+  it('exports and re-hydrates Cashfree, Inventory, and Notifications durable state cleanly', () => {
+    const cfSnapshot = exportCashfreeDurableState();
+    hydrateCashfreeDurableState(cfSnapshot);
+    expect(exportCashfreeDurableState().payments.length).toBe(cfSnapshot.payments.length);
+
+    const invSnapshot = exportInventoryDurableState();
+    hydrateInventoryDurableState(invSnapshot);
+    expect(exportInventoryDurableState().transactions.length).toBe(invSnapshot.transactions.length);
+
+    const notifSnapshot = exportNotificationsDurableState();
+    hydrateNotificationsDurableState(notifSnapshot);
+    expect(exportNotificationsDurableState().length).toBe(notifSnapshot.length);
+  });
+
+  it('rejects unverified mock Firebase JWTs when NODE_ENV === production', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(
+        JSON.stringify({
+          aud: 'coral-cursor-8fx4d',
+          iss: 'https://securetoken.google.com/coral-cursor-8fx4d',
+          sub: 'fake-uid-prod-test',
+          email: 'spoof@example.com',
+          exp: Math.floor(Date.now() / 1000) + 3600,
+        })
+      ).toString('base64url');
+      const fakeToken = `${header}.${payload}.invalidsignature`;
+
+      const verified = await verifyFirebaseGoogleIdentity({ idToken: fakeToken });
+      expect(verified).toBeNull();
+    } finally {
+      if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
+      else delete process.env.NODE_ENV;
+    }
+  });
+
+  it('enforces hardened Firebase Cloud Storage rules (storage.rules)', () => {
+    const storageRules = fs.readFileSync(
+      path.resolve(process.cwd(), 'storage.rules'),
+      'utf8'
+    );
+    expect(storageRules).toContain('match /manuscripts/{uid}/{refCode}/{fileName}');
+    expect(storageRules).toContain('match /covers/{bookId}/{fileName}');
+    expect(storageRules).toContain('request.resource.size <= 15 * 1024 * 1024');
+    expect(storageRules).toContain('request.resource.size <= 5 * 1024 * 1024');
+    expect(storageRules).toContain('application/pdf');
+    expect(storageRules).toContain('match /{allPaths=**}');
+    expect(storageRules).toContain('allow read, write: if false;');
+  });
+});
+
+describe('Client SDK <-> firestore.rules Schema Parity & IAM-Free Admin SDK Guardrails', () => {
+  const rulesText = fs.readFileSync(
+    path.resolve(process.cwd(), 'firestore.rules'),
+    'utf8'
+  );
+
+  function extractRuleLists(fnName: string): { hasAll: string[]; hasOnly: string[] } {
+    const startIdx = rulesText.indexOf(`function ${fnName}(data)`);
+    expect(startIdx).toBeGreaterThan(-1);
+    const fnSlice = rulesText.slice(startIdx, startIdx + 2500);
+    const parseKeys = (kind: 'hasAll' | 'hasOnly'): string[] => {
+      const m = fnSlice.match(new RegExp(`data\\.keys\\(\\)\\.${kind}\\(\\[([\\s\\S]*?)\\]\\)`));
+      expect(m).toBeTruthy();
+      return Array.from(m![1].matchAll(/'([^']+)'/g)).map((x) => x[1]);
+    };
+    return { hasAll: parseKeys('hasAll'), hasOnly: parseKeys('hasOnly') };
+  }
+
+  function assertPayloadMatchesRule(fnName: string, payload: Record<string, unknown>) {
+    const { hasAll, hasOnly } = extractRuleLists(fnName);
+    const keys = Object.keys(payload);
+    for (const reqKey of hasAll) {
+      expect(keys, `${fnName} missing required key '${reqKey}'`).toContain(reqKey);
+    }
+    for (const key of keys) {
+      expect(hasOnly, `${fnName} rejected unexpected key '${key}'`).toContain(key);
+    }
+  }
+
+  it('guarantees 100% key & enum parity for cart_sessions, orders, manuscripts, author_applications, reviews, books, articles, and site_config', () => {
+    const cartPayload = buildCartSessionPayload('uid-reader-1', [
+      { bookId: INITIAL_BOOKS[0].id, quantity: 2 },
+    ]);
+    assertPayloadMatchesRule('isValidCartSession', cartPayload);
+
+    const orderPayload = buildOrderPayload(
+      {
+        id: 'ord-parity-1',
+        orderNumber: 'AK-2026-9901',
+        idempotencyKey: 'idem-1',
+        userId: 'uid-reader-1',
+        createdAt: '2026-12-05T10:00:00.000Z',
+        updatedAt: '2026-12-05T10:00:00.000Z',
+        customer: {
+          fullName: 'अनिरुद्ध कुलकर्णी',
+          phone: '9823011223',
+          email: 'reader@example.com',
+          addressLine1: '१४, शिवाजीनगर',
+          city: 'पुणे',
+          district: 'पुणे',
+          state: 'महाराष्ट्र',
+          postalCode: '411005',
+          isInstitutionalOrder: false,
+        },
+        items: [],
+        subtotal: 549,
+        shippingCost: 0,
+        grandTotal: 549,
+        currency: 'INR',
+        paymentMethod: 'upi_verified',
+        paymentStatus: 'verified',
+        paymentReference: 'UPI-12345',
+        orderStatus: 'payment_verified',
+        fulfilment: {},
+        auditTrail: [],
+      },
+      'uid-reader-1'
+    );
+    assertPayloadMatchesRule('isValidOrderRecord', orderPayload);
+    expect(['pending', 'success', 'failed', 'expired', 'refunded']).toContain(
+      orderPayload.paymentStatus
+    );
+
+    const msPayload = buildManuscriptPayload(
+      {
+        id: 'ms-parity-1',
+        referenceCode: 'AK-MS-2026-501',
+        submittedAt: '2026-12-05T10:00:00.000Z',
+        authorName: 'डॉ. प्रशांत कुलकर्णी',
+        email: 'author@example.com',
+        phone: '9422178901',
+        city: 'लातूर',
+        manuscriptTitle: 'पाणलोटाच्या सावल्या',
+        category: 'समीक्षा',
+        wordCountEstimate: '40000',
+        synopsis: 'मराठवाड्यातील पाणलोट क्षेत्राचा सांस्कृतिक व सामाजिक अभ्यास.',
+        sampleExcerptText: 'नमुना मजकूर',
+        originalWorkConfirmed: true,
+        privacyConsentConfirmed: true,
+        reviewStatus: 'received',
+      },
+      'uid-author-1',
+      'author@example.com',
+      {
+        attachmentPath: 'manuscripts/uid-author-1/AK-MS-2026-501/draft.pdf',
+        attachmentFileName: 'draft.pdf',
+        attachmentMimeType: 'application/pdf',
+      }
+    );
+    assertPayloadMatchesRule('isValidManuscriptSubmission', msPayload);
+
+    const appPayload = buildAuthorApplicationPayload(
+      {
+        id: 'app-parity-1',
+        userId: 'uid-reader-1',
+        applicantName: 'सुनील देशमुख',
+        applicantEmail: 'sunil@example.com',
+        penName: 'सुनील देशमुख',
+        region: 'नांदेड',
+        literaryRole: 'कथाकार',
+        phone: '9823011223',
+        themes: ['मराठवाडा साहित्य', 'कथा'],
+        biography: 'गेली दहा वर्षे मराठी कथा व निबंध लेखन करणारे साहित्यिक.',
+        portfolioSummary: 'कथासंग्रह हस्तलिखित',
+        sampleWritingExcerpt: 'गावाच्या वेशीवर संध्याकाळच्या सावल्या दाटून आल्या होत्या.',
+        status: 'pending',
+        submittedAt: '2026-12-05T10:00:00.000Z',
+        updatedAt: '2026-12-05T10:00:00.000Z',
+      },
+      'uid-reader-1'
+    );
+    assertPayloadMatchesRule('isValidAuthorApplication', appPayload);
+
+    const reviewPayload = buildBookReviewPayload(
+      {
+        id: 'rev-parity-1',
+        bookId: INITIAL_BOOKS[0].id,
+        userId: 'uid-reader-1',
+        reviewerName: 'प्राची कुलकर्णी',
+        rating: 5,
+        title: 'अप्रतिम संकलन',
+        comment: 'अतिशय संवेदनशील आणि वाचनीय मराठी साहित्यकृती आहे.',
+        status: 'published',
+        createdAt: '2026-12-05T10:00:00.000Z',
+        updatedAt: '2026-12-05T10:00:00.000Z',
+      },
+      'uid-reader-1'
+    );
+    assertPayloadMatchesRule('isValidBookReview', reviewPayload);
+
+    const bookPayload = buildBookEditionPayload(INITIAL_BOOKS[0]);
+    assertPayloadMatchesRule('isValidBookEdition', bookPayload);
+    expect(String(bookPayload.slug)).toMatch(/^[a-z0-9_\-]+$/);
+
+    const articlePayload = buildEditorialArticlePayload(INITIAL_ARTICLES[0]);
+    assertPayloadMatchesRule('isValidEditorialArticle', articlePayload);
+    expect(String(articlePayload.slug)).toMatch(/^[a-z0-9_\-]+$/);
+
+    const siteConfigPayload = buildSiteConfigPayload({
+      announcementBanner: '₹५०० वरील ऑर्डरवर मोफत वितरण',
+      featuredBookId: INITIAL_BOOKS[0].id,
+      freeShippingThreshold: 500,
+      standardShippingFee: 50,
+    });
+    assertPayloadMatchesRule('isValidSiteConfig', siteConfigPayload);
+  });
+
+  it('enforces IAM-free firebase-admin usage in cloudPersistence.ts (verifyIdToken only, zero server-side getFirestore/getUser calls)', () => {
+    const persistenceSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/server/cloudPersistence.ts'),
+      'utf8'
+    );
+    expect(persistenceSrc).toContain('firebase-admin/auth');
+    expect(persistenceSrc).toContain('verifyIdToken(rawToken)');
+    expect(persistenceSrc).not.toContain('firebase-admin/firestore');
+    expect(persistenceSrc).not.toContain('verifyIdToken(rawToken, true)');
+    expect(persistenceSrc).not.toContain('.getUser(');
+  });
+});
+
+

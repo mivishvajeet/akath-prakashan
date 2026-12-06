@@ -68,6 +68,11 @@ export const AdminDashboardView: React.FC<{
 
   const [userSearch, setUserSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
+  const [orderSearch, setOrderSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState('');
+  const [orderPaymentFilter, setOrderPaymentFilter] = useState('');
+  const [orderDateFrom, setOrderDateFrom] = useState('');
+  const [orderDateTo, setOrderDateTo] = useState('');
   const [moderationNotes, setModerationNotes] = useState<Record<string, string>>(
     {}
   );
@@ -325,6 +330,11 @@ export const AdminDashboardView: React.FC<{
       setActionBanner({ type: 'error', text: data.error || 'Decision failed.' });
       return;
     }
+    if (data.application) {
+      void import('../firebase/client')
+        .then((m) => m.syncAuthorApplicationDecisionToCloud(data.application))
+        .catch(() => {});
+    }
     await fetchDashboard();
     onRefreshBootstrap();
     setActionBanner({
@@ -357,6 +367,11 @@ export const AdminDashboardView: React.FC<{
       });
       return;
     }
+    if (data.book) {
+      void import('../firebase/client')
+        .then((m) => m.syncBookToCloud(data.book))
+        .catch(() => {});
+    }
     await fetchDashboard();
     onRefreshBootstrap();
     setActionBanner({
@@ -369,7 +384,7 @@ export const AdminDashboardView: React.FC<{
     orderId: string,
     orderStatus: OrderStatus
   ) => {
-    await authFetch(
+    const res = await authFetch(
       `/api/admin/orders/${orderId}/status`,
       {
         method: 'PATCH',
@@ -377,6 +392,12 @@ export const AdminDashboardView: React.FC<{
       },
       csrfToken
     );
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.order) {
+      void import('../firebase/client')
+        .then((m) => m.syncOrderStatusToCloud(data.order))
+        .catch(() => {});
+    }
     await fetchDashboard();
     onRefreshBootstrap();
     setActionBanner({
@@ -390,7 +411,7 @@ export const AdminDashboardView: React.FC<{
     stock: number,
     price: number
   ) => {
-    await authFetch(
+    const res = await authFetch(
       `/api/admin/books/${bookId}/inventory`,
       {
         method: 'PATCH',
@@ -398,6 +419,12 @@ export const AdminDashboardView: React.FC<{
       },
       csrfToken
     );
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.book) {
+      void import('../firebase/client')
+        .then((m) => m.syncBookToCloud(data.book))
+        .catch(() => {});
+    }
     await fetchDashboard();
     onRefreshBootstrap();
   };
@@ -428,6 +455,11 @@ export const AdminDashboardView: React.FC<{
         text: data.error || 'Could not create book.',
       });
       return;
+    }
+    if (data.book) {
+      void import('../firebase/client')
+        .then((m) => m.syncBookToCloud(data.book))
+        .catch(() => {});
     }
     setNewBookTitle('');
     setNewBookIsbn('');
@@ -498,6 +530,11 @@ export const AdminDashboardView: React.FC<{
       });
       return;
     }
+    if (data.article) {
+      void import('../firebase/client')
+        .then((m) => m.syncArticleToCloud(data.article))
+        .catch(() => {});
+    }
     setNewArticleTitle('');
     setNewArticleSummary('');
     setNewArticleBody('');
@@ -532,6 +569,17 @@ export const AdminDashboardView: React.FC<{
       csrfToken
     );
     if (res.ok) {
+      void import('../firebase/client')
+        .then((m) =>
+          m.syncSiteConfigToCloud({
+            announcementBanner: promoBannerEnabled
+              ? heroSubheadlineMr || heroSubheadlineEn || 'अकथ प्रकाशन'
+              : undefined,
+            freeShippingThreshold: 500,
+            standardShippingFee: 50,
+          })
+        )
+        .catch(() => {});
       await fetchDashboard();
       onRefreshBootstrap();
       setActionBanner({
@@ -1583,52 +1631,252 @@ export const AdminDashboardView: React.FC<{
         )}
 
         {/* TAB 4: ORDERS */}
-        {activeTab === 'orders' && (
-          <div className="space-y-4">
-            {dashboard.orders.map((order) => (
-              <div
-                key={order.id}
-                className="bg-white rounded-3xl border border-[#E6DFCE] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="space-y-1">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="font-mono font-bold text-[#243B8A]">
-                      {order.orderNumber}
-                    </span>
-                    <span className="text-[12px] px-2.5 py-0.5 rounded bg-[#FFD966]/70 text-[#252832] font-semibold">
-                      {order.orderStatus}
-                    </span>
-                  </div>
-                  <p className="text-[14px] text-[#5A5F72]">
-                    {order.customer.fullName} · {order.customer.city} ·{' '}
-                    {order.customer.phone} · ₹{order.grandTotal}
+        {activeTab === 'orders' && (() => {
+          const allOrders = dashboard.orders || [];
+          const verifiedRevenue = allOrders
+            .filter((o) => o.paymentStatus === 'verified')
+            .reduce((sum, o) => sum + (Number(o.grandTotal) || 0), 0);
+          const pendingUpiCount = allOrders.filter(
+            (o) => o.orderStatus === 'pending_payment' || o.paymentStatus !== 'verified'
+          ).length;
+          const dispatchedCount = allOrders.filter(
+            (o) => o.orderStatus === 'shipped' || o.orderStatus === 'delivered'
+          ).length;
+
+          const normalizedQuery = orderSearch.trim().toLowerCase();
+          const filteredOrders = allOrders.filter((order) => {
+            if (normalizedQuery) {
+              const hay = `${order.orderNumber} ${order.customer.fullName} ${order.customer.phone} ${order.customer.city} ${order.paymentReference || ''}`.toLowerCase();
+              if (!hay.includes(normalizedQuery)) return false;
+            }
+            if (orderStatusFilter && order.orderStatus !== orderStatusFilter) {
+              return false;
+            }
+            if (orderPaymentFilter && order.paymentStatus !== orderPaymentFilter) {
+              return false;
+            }
+            if (orderDateFrom) {
+              const orderDateStr = (order.createdAt || '').slice(0, 10);
+              if (orderDateStr && orderDateStr < orderDateFrom) return false;
+            }
+            if (orderDateTo) {
+              const orderDateStr = (order.createdAt || '').slice(0, 10);
+              if (orderDateStr && orderDateStr > orderDateTo) return false;
+            }
+            return true;
+          });
+
+          const hasActiveFilters = Boolean(
+            orderSearch || orderStatusFilter || orderPaymentFilter || orderDateFrom || orderDateTo
+          );
+
+          return (
+            <div className="space-y-5">
+              {/* Live Computed Order KPIs (Zero Hardcoded Numbers) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-white rounded-2xl border border-[#E6DFCE] p-4">
+                  <p className="text-[12px] font-semibold uppercase tracking-wider text-[#5A5F72]">
+                    {lang === 'mr' ? 'एकूण ऑर्डर्स' : 'Total Orders'}
+                  </p>
+                  <p className="text-[24px] font-serif font-bold text-[#252832] mt-1">
+                    {allOrders.length}
                   </p>
                 </div>
-
-                <select
-                  value={order.orderStatus}
-                  onChange={(e) =>
-                    handleUpdateOrderStatus(
-                      order.id,
-                      e.target.value as OrderStatus
-                    )
-                  }
-                  className="px-3.5 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[13px] font-semibold"
-                >
-                  <option value="pending_payment">pending_payment</option>
-                  <option value="payment_verified">payment_verified</option>
-                  <option value="processing_fulfilment">
-                    processing_fulfilment
-                  </option>
-                  <option value="shipped">shipped</option>
-                  <option value="delivered">delivered</option>
-                  <option value="cancelled">cancelled</option>
-                  <option value="refunded">refunded</option>
-                </select>
+                <div className="bg-white rounded-2xl border border-[#E6DFCE] p-4">
+                  <p className="text-[12px] font-semibold uppercase tracking-wider text-[#5A5F72]">
+                    {lang === 'mr' ? 'सत्यापित महसूल (UPI)' : 'Verified Revenue'}
+                  </p>
+                  <p className="text-[24px] font-serif font-bold text-[#243B8A] mt-1">
+                    ₹{verifiedRevenue.toLocaleString('en-IN')}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E6DFCE] p-4">
+                  <p className="text-[12px] font-semibold uppercase tracking-wider text-[#5A5F72]">
+                    {lang === 'mr' ? 'प्रलंबित पेमेंट' : 'Pending / Unverified'}
+                  </p>
+                  <p className="text-[24px] font-serif font-bold text-amber-700 mt-1">
+                    {pendingUpiCount}
+                  </p>
+                </div>
+                <div className="bg-white rounded-2xl border border-[#E6DFCE] p-4">
+                  <p className="text-[12px] font-semibold uppercase tracking-wider text-[#5A5F72]">
+                    {lang === 'mr' ? 'पाठवलेल्या / वितरित' : 'Shipped / Delivered'}
+                  </p>
+                  <p className="text-[24px] font-serif font-bold text-emerald-700 mt-1">
+                    {dispatchedCount}
+                  </p>
+                </div>
               </div>
-            ))}
-          </div>
-        )}
+
+              {/* Orders Filter Bar */}
+              <div className="bg-white rounded-2xl border border-[#E6DFCE] p-4 space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+                  <div className="relative lg:col-span-2">
+                    <Search className="w-4 h-4 text-[#5A5F72] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder={
+                        lang === 'mr'
+                          ? 'ऑर्डर क्र., वाचक नाव, मोबाईल किंवा शहर शोधा...'
+                          : 'Search order #, customer, phone, or city...'
+                      }
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[13px]"
+                    />
+                  </div>
+                  <select
+                    value={orderPaymentFilter}
+                    onChange={(e) => setOrderPaymentFilter(e.target.value)}
+                    aria-label="Filter by payment status"
+                    className="px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[13px] font-medium"
+                  >
+                    <option value="">
+                      {lang === 'mr' ? 'सर्व पेमेंट स्थिती' : 'All Payment Statuses'}
+                    </option>
+                    <option value="verified">verified</option>
+                    <option value="unverified">unverified</option>
+                    <option value="failed">failed</option>
+                    <option value="refunded">refunded</option>
+                  </select>
+                  <select
+                    value={orderStatusFilter}
+                    onChange={(e) => setOrderStatusFilter(e.target.value)}
+                    aria-label="Filter by fulfillment status"
+                    className="px-3 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[13px] font-medium"
+                  >
+                    <option value="">
+                      {lang === 'mr' ? 'सर्व ऑर्डर स्थिती' : 'All Fulfillment Statuses'}
+                    </option>
+                    <option value="pending_payment">pending_payment</option>
+                    <option value="payment_verified">payment_verified</option>
+                    <option value="processing_fulfilment">processing_fulfilment</option>
+                    <option value="shipped">shipped</option>
+                    <option value="delivered">delivered</option>
+                    <option value="cancelled">cancelled</option>
+                    <option value="refunded">refunded</option>
+                  </select>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="date"
+                      value={orderDateFrom}
+                      onChange={(e) => setOrderDateFrom(e.target.value)}
+                      aria-label="Orders from date"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[12px]"
+                    />
+                    <input
+                      type="date"
+                      value={orderDateTo}
+                      onChange={(e) => setOrderDateTo(e.target.value)}
+                      aria-label="Orders to date"
+                      className="w-full px-2.5 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[12px]"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[12px] text-[#5A5F72]">
+                  <span>
+                    {lang === 'mr'
+                      ? `${filteredOrders.length} / ${allOrders.length} ऑर्डर्स दर्शवित आहे`
+                      : `Showing ${filteredOrders.length} of ${allOrders.length} orders`}
+                  </span>
+                  {hasActiveFilters && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderSearch('');
+                        setOrderStatusFilter('');
+                        setOrderPaymentFilter('');
+                        setOrderDateFrom('');
+                        setOrderDateTo('');
+                      }}
+                      className="text-[#243B8A] font-semibold hover:underline cursor-pointer"
+                    >
+                      {lang === 'mr' ? 'फिल्टर साफ करा' : 'Clear filters'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {filteredOrders.length === 0 ? (
+                <div className="bg-white rounded-3xl border border-[#E6DFCE] p-8 text-center text-[14px] text-[#5A5F72]">
+                  {lang === 'mr'
+                    ? 'या फिल्टरशी जुळणारी कोणतीही ऑर्डर आढळली नाही.'
+                    : 'No orders match the current filters.'}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredOrders.map((order) => (
+                    <div
+                      key={order.id}
+                      className="bg-white rounded-3xl border border-[#E6DFCE] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="font-mono font-bold text-[#243B8A]">
+                            {order.orderNumber}
+                          </span>
+                          <span className="text-[12px] px-2.5 py-0.5 rounded bg-[#FFD966]/70 text-[#252832] font-semibold">
+                            {order.orderStatus}
+                          </span>
+                          <span
+                            className={`text-[11px] px-2 py-0.5 rounded font-semibold ${
+                              order.paymentStatus === 'verified'
+                                ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                : order.paymentStatus === 'failed'
+                                ? 'bg-red-50 text-red-700 border border-red-200'
+                                : 'bg-slate-100 text-slate-700'
+                            }`}
+                          >
+                            {order.paymentMethod === 'institutional_invoice'
+                              ? 'Invoice'
+                              : 'UPI'}{' '}
+                            · {order.paymentStatus}
+                          </span>
+                        </div>
+                        <p className="text-[14px] text-[#5A5F72]">
+                          {order.customer.fullName} · {order.customer.city} ·{' '}
+                          {order.customer.phone} ·{' '}
+                          <strong className="text-[#252832]">₹{order.grandTotal}</strong>
+                        </p>
+                        <p className="text-[12px] text-[#7A7E8F]">
+                          {new Date(order.createdAt).toLocaleDateString('en-IN', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          })}{' '}
+                          · {order.items.length}{' '}
+                          {lang === 'mr' ? 'पुस्तके' : 'items'}
+                          {order.paymentReference ? ` · Ref: ${order.paymentReference}` : ''}
+                        </p>
+                      </div>
+
+                      <select
+                        value={order.orderStatus}
+                        onChange={(e) =>
+                          handleUpdateOrderStatus(
+                            order.id,
+                            e.target.value as OrderStatus
+                          )
+                        }
+                        className="px-3.5 py-2 rounded-xl bg-[#FFFDF7] border border-[#E6DFCE] text-[13px] font-semibold"
+                      >
+                        <option value="pending_payment">pending_payment</option>
+                        <option value="payment_verified">payment_verified</option>
+                        <option value="processing_fulfilment">
+                          processing_fulfilment
+                        </option>
+                        <option value="shipped">shipped</option>
+                        <option value="delivered">delivered</option>
+                        <option value="cancelled">cancelled</option>
+                        <option value="refunded">refunded</option>
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* TAB 5: MANUSCRIPTS & INQUIRIES */}
         {activeTab === 'manuscripts' && (

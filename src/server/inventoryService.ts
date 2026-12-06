@@ -255,3 +255,42 @@ export function getLowStockBooks(
       threshold,
     }));
 }
+
+export function exportInventoryDurableState(): {
+  transactions: InventoryTransactionRecord[];
+  reservations: StockReservation[];
+  seenIdempotencyKeys: string[];
+} {
+  return {
+    transactions: inventoryTransactionsLedger.slice(0, 2000),
+    reservations: Array.from(activeReservations.values()).slice(0, 1000),
+    seenIdempotencyKeys: Array.from(seenIdempotencyKeys).slice(-4000),
+  };
+}
+
+export function hydrateInventoryDurableState(state?: {
+  transactions?: InventoryTransactionRecord[];
+  reservations?: StockReservation[];
+  seenIdempotencyKeys?: string[];
+}): void {
+  if (!state) return;
+  if (Array.isArray(state.transactions)) {
+    for (const tx of state.transactions) {
+      if (tx && typeof tx.id === 'string' && !inventoryTransactionsLedger.some((x) => x.id === tx.id)) {
+        inventoryTransactionsLedger.push(tx);
+      }
+    }
+  }
+  if (Array.isArray(state.reservations)) {
+    for (const r of state.reservations) {
+      if (r && typeof r.orderId === 'string' && !activeReservations.has(r.orderId)) {
+        activeReservations.set(r.orderId, r);
+      }
+    }
+  }
+  if (Array.isArray(state.seenIdempotencyKeys)) {
+    for (const key of state.seenIdempotencyKeys) {
+      if (typeof key === 'string') seenIdempotencyKeys.add(key);
+    }
+  }
+}

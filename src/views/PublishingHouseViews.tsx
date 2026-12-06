@@ -1174,7 +1174,7 @@ export const SubmitManuscriptView: React.FC<SubmitManuscriptViewProps> = ({
           | {
               attachmentPath?: string;
               attachmentFileName?: string;
-              attachmentSizeBytes?: number;
+              attachmentMimeType?: string;
             }
           | undefined;
         try {
@@ -1187,7 +1187,7 @@ export const SubmitManuscriptView: React.FC<SubmitManuscriptViewProps> = ({
             uploadedMeta = {
               attachmentPath: uploaded.storagePath,
               attachmentFileName: uploaded.fileName,
-              attachmentSizeBytes: uploaded.sizeBytes,
+              attachmentMimeType: uploaded.mimeType,
             };
           }
           await fbClient.syncManuscriptToCloud(res.submission, uploadedMeta);

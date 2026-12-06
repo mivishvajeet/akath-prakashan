@@ -15,6 +15,7 @@ import {
   ArrowUpRight,
   MapPin,
   FileText,
+  Download,
 } from 'lucide-react';
 import {
   OrderRecord,
@@ -30,6 +31,7 @@ import {
   cancelOrderInCloud,
 } from '../firebase/client';
 import { BookCoverArt } from './BookCoverArt';
+import { downloadOrderInvoiceHtml } from '../utils/orderInvoice';
 import { useLanguage } from '../i18n/translations';
 
 export interface OrderHistoryProps {
@@ -1011,18 +1013,34 @@ export const OrderHistory: React.FC<OrderHistoryProps> = ({
 
                       {/* Bottom Action Bar for Order Card */}
                       <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#E6DFCE]">
-                        <button
-                          type="button"
-                          onClick={() => onNavigate('/track-order')}
-                          className="text-[13px] font-semibold text-[#243B8A] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <span>
-                            {lang === 'mr'
-                              ? 'सार्वजनिक पार्सल ट्रॅकिंग पृष्ठावर पाहा'
-                              : 'Open Public Parcel Tracker'}
-                          </span>
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex flex-wrap items-center gap-3">
+                          <button
+                            type="button"
+                            data-testid="order-download-invoice-btn"
+                            onClick={() => downloadOrderInvoiceHtml(ord, lang)}
+                            className="px-3.5 py-1.5 rounded-xl bg-[#FAF7F0] hover:bg-[#14285C] text-[#14285C] hover:text-[#FFFDF7] border border-[#14285C]/25 text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {lang === 'mr'
+                                ? 'बीजक डाउनलोड करा (Invoice)'
+                                : 'Download Invoice (HSN 4901)'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('/track-order')}
+                            className="text-[13px] font-semibold text-[#243B8A] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <span>
+                              {lang === 'mr'
+                                ? 'सार्वजनिक पार्सल ट्रॅकिंग पृष्ठावर पाहा'
+                                : 'Open Public Parcel Tracker'}
+                            </span>
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
 
                         {canCancel && (
                           <button

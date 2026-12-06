@@ -300,3 +300,18 @@ export async function retryNotificationById(
   }
   return rec;
 }
+
+export function exportNotificationsDurableState(): NotificationOutboxRecord[] {
+  return notificationsOutboxStore.slice(0, 1000);
+}
+
+export function hydrateNotificationsDurableState(
+  records?: NotificationOutboxRecord[]
+): void {
+  if (!Array.isArray(records)) return;
+  for (const r of records) {
+    if (r && typeof r.id === 'string' && !notificationsOutboxStore.some((x) => x.id === r.id)) {
+      notificationsOutboxStore.push(r);
+    }
+  }
+}

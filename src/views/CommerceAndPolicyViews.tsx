@@ -1882,7 +1882,6 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                       {(
                         [
                           { id: 'upi_verified', label: t.checkout.paymentUpi },
-                          { id: 'razorpay_standard', label: t.checkout.paymentCard },
                           {
                             id: 'institutional_invoice',
                             label: t.checkout.paymentInstitutional,

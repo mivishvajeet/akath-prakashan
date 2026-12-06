@@ -1,0 +1,72 @@
+rules_version = '2';
+
+// Hardened Firebase Cloud Storage Security Rules for Akath Prakashan
+// Protects author manuscripts (owner/admin only, strict MIME & 15 MB cap)
+// and book covers (public read, admin-only write, strict image MIME & 5 MB cap).
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 10)
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'vishudhawle11111@gmail.com';
+    }
+
+    function isAllowedManuscriptFile() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 15 * 1024 * 1024 &&
+        (
+          request.resource.contentType == 'application/pdf' ||
+          request.resource.contentType == 'application/msword' ||
+          request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+          request.resource.contentType == 'text/plain'
+        );
+    }
+
+    function isAllowedCoverImage() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        (
+          request.resource.contentType == 'image/jpeg' ||
+          request.resource.contentType == 'image/png' ||
+          request.resource.contentType == 'image/webp'
+        );
+    }
+
+    // 1. Author Manuscript Attachments: strictly private to submitting user + Admin
+    match /manuscripts/{uid}/{refCode}/{fileName} {
+      allow read: if isVerifiedUser() && (request.auth.uid == uid || isAdmin());
+      allow write: if isVerifiedUser() &&
+        request.auth.uid == uid &&
+        refCode.size() >= 3 && refCode.size() <= 64 &&
+        fileName.size() >= 3 && fileName.size() <= 160 &&
+        isAllowedManuscriptFile();
+    }
+
+    // 2. Book Covers: public read for storefront, Admin-only validated image upload
+    match /covers/{bookId}/{fileName} {
+      allow read: if true;
+      allow write: if isAdmin() &&
+        bookId.size() >= 2 && bookId.size() <= 128 &&
+        fileName.size() >= 3 && fileName.size() <= 140 &&
+        isAllowedCoverImage();
+    }
+
+    // 3. Default Deny Catch-All
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

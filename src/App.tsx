@@ -37,6 +37,7 @@ import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
 import { HomeView } from './views/HomeView';
 import { authFetch, setAuthSessionTokens } from './utils/authSession';
+import { syncRouteSeoMetadata } from './utils/seoManager';
 
 // Shared dynamic chunk loaders for route-based code splitting + hover/focus prefetching
 const loadSearchModal = () => import('./components/SearchModal');
@@ -245,6 +246,17 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  // Synchronize per-route SEO title, OpenGraph/Twitter tags, canonical URL, and Schema.org JSON-LD
+  useEffect(() => {
+    syncRouteSeoMetadata({
+      path: currentPath,
+      books,
+      authors,
+      articles,
+      lang,
+    });
+  }, [currentPath, books, authors, articles, lang]);
 
   // History popstate listener with smooth scroll-position restoration
   useEffect(() => {
@@ -908,6 +920,7 @@ export default function App() {
         <BooksCatalogueView
           books={books}
           authors={authors}
+          excerpts={excerpts}
           onNavigate={navigate}
           onAddToCart={handleAddToCart}
           recentlyAddedBookId={recentlyAddedBookId}
@@ -942,6 +955,7 @@ export default function App() {
         <BooksCatalogueView
           books={books}
           authors={authors}
+          excerpts={excerpts}
           initialCategory={slug}
           onNavigate={navigate}
           onAddToCart={handleAddToCart}

@@ -111,7 +111,7 @@ export const HALFTONE_SCENES: Record<HalftoneSceneId, HalftoneSceneMeta> = {
       'ऐतिहासिक घुमट, फुललेले वृक्ष आणि पारंपरिक ट्रॅमचे भारतीय हाफटोन चित्र',
     fallbackGradient:
       'linear-gradient(180deg, #FAF7F0 0%, #EEDAC0 55%, #3A5A96 100%)',
-    objectPosition: 'right center',
+    objectPosition: 'center bottom',
   },
   'sandstone-horizon': {
     baseName: 'sandstone-horizon',
@@ -317,9 +317,13 @@ export const HalftoneBackdropPlate: React.FC<HalftoneBackdropPlateProps> = memo(
             referrerPolicy="no-referrer"
             onLoad={() => setLoaded(true)}
             onError={() => setFailed(true)}
-            style={{
-              objectPosition: resolvedPos,
-            }}
+            style={
+              objectPosition === 'responsive'
+                ? undefined
+                : {
+                    objectPosition: resolvedPos,
+                  }
+            }
             className={`w-full h-full object-cover transition-opacity duration-300 ease-out ${
               loaded ? opacityClass : 'opacity-0'
             } ${imgClassName}`}

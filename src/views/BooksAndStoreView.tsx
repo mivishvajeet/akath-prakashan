@@ -13,6 +13,8 @@ import { resolvePublicAssetUrl } from '../utils/githubPagesAdapter';
 import { BookCard } from '../components/BookCard';
 import { AnimatedTortoiseEmblem } from '../components/SarvamIllustrations';
 import { HalftoneMastheadShell } from '../components/IndianHalftoneArt';
+import { LookInsideModal } from '../components/LookInsideModal';
+import { PincodeDeliveryEstimator } from '../components/PincodeDeliveryEstimator';
 import { useLanguage } from '../i18n/translations';
 import { authFetch } from '../utils/authSession';
 import { EditorialSelectDropdown } from './PublishingHouseViews';
@@ -27,6 +29,8 @@ import {
   Heart,
   Star,
   Trash2,
+  Eye,
+  Zap,
 } from 'lucide-react';
 
 // ============================================================================
@@ -36,6 +40,7 @@ import {
 interface BooksCatalogueViewProps {
   books: BookRecord[];
   authors: AuthorRecord[];
+  excerpts?: FirstPageExcerpt[];
   onNavigate: (path: string) => void;
   onAddToCart: (bookId: string, quantity?: number) => void;
   recentlyAddedBookId: string | null;
@@ -45,6 +50,7 @@ interface BooksCatalogueViewProps {
 export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
   books,
   authors,
+  excerpts = [],
   onNavigate,
   onAddToCart,
   recentlyAddedBookId,
@@ -54,6 +60,7 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [inStockOnly, setInStockOnly] = useState(false);
+  const [previewBookId, setPreviewBookId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<
     'featured' | 'newest' | 'price_asc' | 'price_desc'
   >('featured');
@@ -123,8 +130,8 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
 
   return (
     <div className="bg-[#FBF7EE] text-[#181A20] min-h-screen">
-      {/* Indian Halftone Heritage Tram Masthead */}
-      <HalftoneMastheadShell scene="heritage-tram">
+      {/* Indian Halftone Sandstone Archway Masthead */}
+      <HalftoneMastheadShell scene="hero-archway">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
@@ -369,7 +376,7 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
                       onSelectBook={(slug) => onNavigate(`/books/${slug}`)}
                       onSelectAuthor={(slug) => onNavigate(`/authors/${slug}`)}
                       onAddToCart={(id) => onAddToCart(id, 1)}
-                      onOpenExcerpt={() => onNavigate('/vachankatta/first-page')}
+                      onOpenExcerpt={() => setPreviewBookId(book.id)}
                       justAdded={recentlyAddedBookId === book.id}
                     />
                   </div>
@@ -379,6 +386,33 @@ export const BooksCatalogueView: React.FC<BooksCatalogueViewProps> = ({
           </div>
         )}
       </section>
+
+      {previewBookId && (() => {
+        const previewBook = books.find((b) => b.id === previewBookId);
+        if (!previewBook) return null;
+        const previewAuthor = authors.find((a) => a.id === previewBook.authorId);
+        const previewExcerpt = excerpts.find(
+          (e) =>
+            e.id === previewBook.firstPageExcerptId ||
+            e.bookId === previewBook.id
+        );
+        return (
+          <LookInsideModal
+            book={previewBook}
+            author={previewAuthor}
+            excerpt={previewExcerpt}
+            isOpen={true}
+            onClose={() => setPreviewBookId(null)}
+            onAddToCart={(id, qty) => onAddToCart(id, qty || 1)}
+            onOrderNow={(id) => {
+              onAddToCart(id, 1);
+              setPreviewBookId(null);
+              onNavigate('/checkout');
+            }}
+            recentlyAdded={recentlyAddedBookId === previewBook.id}
+          />
+        );
+      })()}
     </div>
   );
 };
@@ -419,9 +453,11 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
   const { lang, t } = useLanguage();
   const [quantity, setQuantity] = useState(1);
   const [selectedGalleryId, setSelectedGalleryId] = useState<string>('3d-cover');
+  const [lookInsideOpen, setLookInsideOpen] = useState(false);
 
   useEffect(() => {
     setSelectedGalleryId('3d-cover');
+    setLookInsideOpen(false);
   }, [book.id]);
 
   // Reviews & Wishlist state
@@ -493,6 +529,11 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
       if (!res.ok) {
         setReviewError(data.error || 'Could not submit review.');
       } else {
+        if (data.review) {
+          void import('../firebase/client')
+            .then((m) => m.syncReviewToCloud(data.review))
+            .catch(() => {});
+        }
         setReviewNotice(
           lang === 'mr'
             ? 'तुमचा अभिप्राय जतन झाला आहे!'
@@ -516,6 +557,9 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
       csrfToken
     );
     if (res.ok) {
+      void import('../firebase/client')
+        .then((m) => m.deleteReviewFromCloud(reviewId))
+        .catch(() => {});
       await fetchReviews();
     }
   };
@@ -540,7 +584,7 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
 
   const handleBuyNow = () => {
     onAddToCart(book.id, quantity);
-    onNavigate('/cart');
+    onNavigate('/checkout');
   };
 
   const activeGalleryItem = (book.galleryImages || []).find(
@@ -651,6 +695,20 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                   )}
                 </div>
               )}
+
+              <button
+                type="button"
+                data-testid="book-detail-look-inside-btn"
+                onClick={() => setLookInsideOpen(true)}
+                className="w-full min-h-[42px] px-4 py-2.5 rounded-[4px] bg-[#14285C] hover:bg-[#0B1736] text-[#FFFDF7] text-[13px] font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Eye className="w-4 h-4 text-[#E6C36B]" />
+                <span>
+                  {lang === 'mr'
+                    ? 'पुस्तकाचे नमुना पान वाचा (Look Inside)'
+                    : 'Look Inside · Read Sample Pages'}
+                </span>
+              </button>
 
               <p className="text-[12px] text-[#525665] text-center">
                 {book.provenanceLabel}
@@ -776,13 +834,17 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
 
                   {/* Secondary Actions Row on Mobile: Buy Now + Wishlist */}
                   <div className="grid grid-cols-2 gap-2.5 sm:contents">
-                    {/* Buy Now in Midnight Cobalt (#243B8A) */}
+                    {/* Express UPI Buy Now in Midnight Cobalt (#243B8A) */}
                     <button
                       type="button"
+                      data-testid="book-detail-buy-now-btn"
                       onClick={handleBuyNow}
-                      className="min-h-[44px] px-4 sm:px-5 py-3 rounded-xl bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-[14px] sm:text-[15px] font-semibold transition-colors whitespace-nowrap text-center cursor-pointer"
+                      className="min-h-[44px] px-4 sm:px-5 py-3 rounded-xl bg-[#243B8A] hover:bg-[#1B2D6B] text-[#FFFDF7] text-[14px] sm:text-[15px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap text-center cursor-pointer"
                     >
-                      {t.book.buyNow}
+                      <Zap className="w-4 h-4 text-[#FFD966] shrink-0" />
+                      <span>
+                        {lang === 'mr' ? 'थेट UPI ऑर्डर' : t.book.buyNow}
+                      </span>
                     </button>
 
                     {/* Wishlist Button */}
@@ -813,17 +875,21 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                     </button>
                   </div>
 
-                  {/* Open Dedicated First Page Excerpt Reading Room */}
-                  {linkedExcerpt && (
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('/vachankatta/first-page')}
-                      className="w-full sm:w-auto min-h-[44px] px-4 py-3 rounded-xl bg-[#FFD966]/35 hover:bg-[#FFD966] text-[14px] font-semibold text-[#252832] inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <BookOpen className="w-4 h-4 text-[#243B8A] shrink-0" />
-                      <span>{t.book.readExcerpt}</span>
-                    </button>
-                  )}
+                  {/* Instant Sample-Page Reader Modal Trigger */}
+                  <button
+                    type="button"
+                    onClick={() => setLookInsideOpen(true)}
+                    className="w-full sm:w-auto min-h-[44px] px-4 py-3 rounded-xl bg-[#FFD966]/35 hover:bg-[#FFD966] text-[14px] font-semibold text-[#252832] inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <BookOpen className="w-4 h-4 text-[#243B8A] shrink-0" />
+                    <span>
+                      {linkedExcerpt
+                        ? t.book.readExcerpt
+                        : lang === 'mr'
+                        ? 'नमुना पान वाचा'
+                        : 'Look Inside'}
+                    </span>
+                  </button>
                 </div>
               )}
 
@@ -839,6 +905,8 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                   </button>
                 </div>
               )}
+
+              <PincodeDeliveryEstimator bookPrice={book.price} quantity={quantity} />
 
               <div className="pt-4 border-t border-[#E6E1D6] grid grid-cols-1 sm:grid-cols-2 gap-3 text-[13px] text-[#525665]">
                 <div className="flex items-center gap-2">
@@ -1112,6 +1180,21 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
           </div>
         )}
       </section>
+
+      <LookInsideModal
+        book={book}
+        author={author}
+        excerpt={linkedExcerpt}
+        isOpen={lookInsideOpen}
+        onClose={() => setLookInsideOpen(false)}
+        onAddToCart={(id, qty) => onAddToCart(id, qty || quantity)}
+        onOrderNow={(id) => {
+          onAddToCart(id, quantity);
+          setLookInsideOpen(false);
+          onNavigate('/checkout');
+        }}
+        recentlyAdded={recentlyAddedBookId === book.id}
+      />
     </div>
   );
 };
