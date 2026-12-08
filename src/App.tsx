@@ -211,6 +211,8 @@ export default function App() {
   // Authentication & Session state
   const [authUser, setAuthUser] = useState<PublicUserProfile | null>(null);
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
+  // Prevent a slow initial /api/auth/me response from overwriting a newer login/logout.
+  const authSessionRevisionRef = useRef(0);
 
   const [books, setBooks] = useState<BookRecord[]>(() => getStaticBooks());
   const [authors, setAuthors] = useState<AuthorRecord[]>(() => getStaticAuthors());
@@ -335,10 +337,13 @@ export default function App() {
 
   // Fetch current authenticated user session on mount
   const fetchAuthSession = useCallback(async () => {
+    const requestRevision = authSessionRevisionRef.current;
     try {
       const res = await authFetch('/api/auth/me');
       if (res.ok) {
         const data = await res.json();
+        // Ignore stale bootstrap responses after a newer auth action has completed.
+        if (requestRevision !== authSessionRevisionRef.current) return;
         setAuthUser(data.user || null);
         if (data.csrfToken) {
           setCsrfToken(data.csrfToken);
@@ -362,6 +367,7 @@ export default function App() {
       mergedCart?: CartItemInput[];
       redirectTo?: string;
     }) => {
+      authSessionRevisionRef.current += 1;
       if (payload.sessionToken !== undefined) {
         setAuthSessionTokens(payload.sessionToken, payload.csrfToken);
       }
@@ -381,6 +387,7 @@ export default function App() {
       targetPath?: string
     ) => {
       if (persona === 'guest') {
+        authSessionRevisionRef.current += 1;
         setAuthSessionTokens(null, null);
         setAuthUser(null);
         setCsrfToken(null);
@@ -397,6 +404,7 @@ export default function App() {
         if (res.ok) {
           const data = await res.json();
           if (data.user) {
+            authSessionRevisionRef.current += 1;
             setAuthSessionTokens(
               data.sessionToken || null,
               data.csrfToken || null
@@ -429,6 +437,7 @@ export default function App() {
         import('./firebase/client').then((m) => m.signOutFirebaseClient()),
       ]);
     } finally {
+      authSessionRevisionRef.current += 1;
       setAuthSessionTokens(null, null);
       setAuthUser(null);
       setCsrfToken(null);
