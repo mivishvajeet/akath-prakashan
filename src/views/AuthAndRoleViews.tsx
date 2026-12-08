@@ -597,11 +597,21 @@ export const AuthPageView: React.FC<{
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Google sign-in popup was closed.';
+      const errorCode =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      // Keep the provider error code visible in local diagnostics instead of
+      // collapsing every Firebase OAuth failure into the same generic message.
+      console.error('[Akath auth] Google sign-in failed', {
+        code: errorCode || 'unknown',
+        message,
+      });
       if (!message.includes('auth/popup-closed-by-user')) {
         setError(
           lang === 'mr'
-            ? 'गूगल लॉगिन पूर्ण होऊ शकले नाही. कृपया पुन्हा प्रयत्न करा किंवा ईमेल/पासवर्ड वापरा.'
-            : 'Could not complete Google Sign-In. Please try again or sign in with email and password.'
+            ? `गूगल लॉगिन पूर्ण होऊ शकले नाही. कृपया पुन्हा प्रयत्न करा.${errorCode ? ` (${errorCode})` : ''}`
+            : `Could not complete Google Sign-In${errorCode ? ` (${errorCode})` : ''}. Please try again or sign in with email and password.`
         );
       }
     } finally {
