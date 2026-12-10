@@ -537,7 +537,18 @@ export const AuthPageView: React.FC<{
     setFieldErrors({});
     setSubmitting(true);
     try {
+      console.info('[AUTH DEBUG] 1. Google sign-in started');
+
       const googleAuth = await signInWithGooglePopup();
+
+      console.info('[AUTH DEBUG] 2. Firebase popup completed', {
+        uidPresent: Boolean(googleAuth?.uid),
+        emailPresent: Boolean(googleAuth?.email),
+        idTokenPresent: Boolean(googleAuth?.idToken),
+      });
+
+      console.info('[AUTH DEBUG] 3. Calling /api/auth/google');
+
       const res = await fetch('/api/auth/google', {
         method: 'POST',
         credentials: 'include',
@@ -556,7 +567,19 @@ export const AuthPageView: React.FC<{
           lang,
         }),
       });
+      console.info('[AUTH DEBUG] 4. Backend response received', {
+        status: res.status,
+        ok: res.ok,
+      });
+
       const data = await res.json();
+
+      console.info('[AUTH DEBUG] 5. Backend response shape', {
+        userPresent: Boolean(data?.user),
+        rolePresent: Boolean(data?.user?.role),
+        sessionTokenPresent: Boolean(data?.sessionToken),
+      });
+
       if (!res.ok) {
         setError(data.error || 'Google authentication failed.');
         return;
@@ -606,6 +629,7 @@ export const AuthPageView: React.FC<{
       console.error('[Akath auth] Google sign-in failed', {
         code: errorCode || 'unknown',
         message,
+        stack: err instanceof Error ? err.stack : undefined,
       });
       if (!message.includes('auth/popup-closed-by-user')) {
         setError(
