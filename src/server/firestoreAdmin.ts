@@ -11,10 +11,12 @@ import {
 import { getAuth as getAdminAuth, type Auth as AdminAuth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import { ExternalAccountClient } from 'google-auth-library';
 
 export type CredentialSource =
   | 'emulator'
   | 'service-account-json-env'
+  | 'vercel-workload-identity-federation'
   | 'google-application-credentials-file'
   | 'application-default-credentials'
   | 'none';
@@ -43,11 +45,21 @@ let initErrorMessage: string | null = null;
 let lastReadWriteVerified = false;
 let lastReadWriteCheckAt: string | null = null;
 let lastReadWriteError: string | null = null;
+let latestVercelOidcToken: string | null = null;
+
+/** Set from the trusted Vercel function request before Firestore is initialized. */
+export function setVercelOidcToken(token: string | null): void {
+  latestVercelOidcToken = token?.trim() || null;
+}
 
 const FIRESTORE_ADMIN_APP_NAME = 'akath-admin-firestore';
 
 function resolveServiceAccountFromEnv(): {
-  credential: ReturnType<typeof cert> | ReturnType<typeof applicationDefault> | null;
+  credential:
+    | ReturnType<typeof cert>
+    | ReturnType<typeof applicationDefault>
+    | { getAccessToken: () => Promise<{ access_token: string; expires_in: number }> }
+    | null;
   source: CredentialSource;
   error?: string;
 } {
@@ -65,6 +77,52 @@ function resolveServiceAccountFromEnv(): {
         credential: null,
         source: 'none',
         error: `Invalid FIREBASE_SERVICE_ACCOUNT_JSON: ${err instanceof Error ? err.message : 'parse failed'}`,
+      };
+    }
+  }
+
+  const projectNumber = process.env.GCP_PROJECT_NUMBER?.trim();
+  const poolId = process.env.GCP_WORKLOAD_IDENTITY_POOL_ID?.trim();
+  const providerId = process.env.GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID?.trim();
+  const serviceAccountEmail = process.env.GCP_SERVICE_ACCOUNT_EMAIL?.trim();
+
+  if (process.env.VERCEL && projectNumber && poolId && providerId && serviceAccountEmail) {
+    try {
+      const authClient = ExternalAccountClient.fromJSON({
+        type: 'external_account',
+        audience: `//iam.googleapis.com/projects/${projectNumber}/locations/global/workloadIdentityPools/${poolId}/providers/${providerId}`,
+        subject_token_type: 'urn:ietf:params:oauth:token-type:jwt',
+        token_url: 'https://sts.googleapis.com/v1/token',
+        service_account_impersonation_url: `https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/${serviceAccountEmail}:generateAccessToken`,
+        subject_token_supplier: {
+          getSubjectToken: async () => {
+            if (!latestVercelOidcToken) {
+              throw new Error('Vercel OIDC token is missing from the current function request.');
+            }
+            return latestVercelOidcToken;
+          },
+        },
+      });
+
+      if (!authClient) {
+        throw new Error('Google Auth Library could not create an external account client.');
+      }
+
+      return {
+        source: 'vercel-workload-identity-federation',
+        credential: {
+          getAccessToken: async () => {
+            const { token } = await authClient.getAccessToken();
+            if (!token) throw new Error('Google Workload Identity Federation returned no access token.');
+            return { access_token: token, expires_in: 3600 };
+          },
+        },
+      };
+    } catch (err) {
+      return {
+        credential: null,
+        source: 'none',
+        error: `Failed to initialize Vercel Workload Identity Federation: ${err instanceof Error ? err.message : 'unknown error'}`,
       };
     }
   }
@@ -243,7 +301,7 @@ export function getAdminFirestoreAccessStatus(): AdminFirestoreAccessStatus {
   const db = getAdminFirestore();
   const setupRequirement = db
     ? null
-    : 'Provide GOOGLE_APPLICATION_CREDENTIALS (path to service-account JSON with roles/datastore.user), FIREBASE_SERVICE_ACCOUNT_JSON, or FIRESTORE_EMULATOR_HOST to enable server-side Firestore persistence.';
+    : 'Configure Vercel Workload Identity Federation (GCP_PROJECT_NUMBER, GCP_WORKLOAD_IDENTITY_POOL_ID, GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID, GCP_SERVICE_ACCOUNT_EMAIL), GOOGLE_APPLICATION_CREDENTIALS, FIREBASE_SERVICE_ACCOUNT_JSON, or FIRESTORE_EMULATOR_HOST to enable server-side Firestore persistence.';
 
   return {
     adminAppInitialized: Boolean(cachedAdminApp || cachedAuthApp),
