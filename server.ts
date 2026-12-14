@@ -146,6 +146,27 @@ import {
 
 const app = express();
 app.disable('x-powered-by');
+
+// A Vercel function instance can be reused across requests. Hydrate the shared
+// in-memory stores once per warm instance before dispatching API requests.
+let storeHydrationPromise: Promise<unknown> | null = null;
+function hydrateStoresOnce(): Promise<unknown> {
+  if (!storeHydrationPromise) {
+    storeHydrationPromise = hydrateStoresFromFirestoreAsync().catch((error) => {
+      console.error('[Akath] Firestore hydration failed:', error);
+      return { hydrated: false, collectionsLoaded: 0 };
+    });
+  }
+  return storeHydrationPromise;
+}
+
+// The Vercel catch-all function imports this Express app. Local development
+// continues to use the Vite + Express server started at the bottom of this file.
+if (process.env.VERCEL) {
+  app.use((_req: Request, _res: Response, next: NextFunction) => {
+    void hydrateStoresOnce().then(() => next()).catch(next);
+  });
+}
 function resolveServerPort(): number {
   const portEqArg = process.argv.find((arg) => arg.startsWith('--port='));
   if (portEqArg) {
@@ -7361,17 +7382,21 @@ async function startServer() {
     });
   }
 
-  await hydrateStoresFromFirestoreAsync().catch(() => ({
-    hydrated: false,
-    collectionsLoaded: 0,
-  }));
+  await hydrateStoresOnce();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Akath Prakashan Server running on http://localhost:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Akath Prakashan server:', err);
-  process.exit(1);
-});
+// Export the Express app for Vercel's serverless function adapter.
+export default app;
+
+// Vercel imports the app as a request handler; it must not start a listener.
+// Keep the existing local Express + Vite startup for development/self-hosting.
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start Akath Prakashan server:', err);
+    process.exit(1);
+  });
+}
