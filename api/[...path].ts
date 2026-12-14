@@ -1,5 +1,5 @@
-import app from '../server.ts';
+import app from '../server.bundle.mjs';
 
-// Use an explicit TypeScript extension so Vercel's function bundler resolves
-// and bundles the Express application instead of leaving a bare ESM import.
+// The build command bundles server.ts and its local modules into this file.
+// Vercel includes that generated bundle with this catch-all function.
 export default app;
