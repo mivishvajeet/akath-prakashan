@@ -1869,10 +1869,12 @@ app.post('/api/auth/sandbox-persona', (req: AuthenticatedRequest, res: Response)
 
 // Public deployment probe: exposes no credentials or database details.
 app.get('/api/health', (_req: Request, res: Response) => {
+  const firestoreStatus = getAdminFirestoreAccessStatus();
   res.json({
     ok: true,
     runtime: process.env.VERCEL ? 'vercel-serverless' : 'express',
-    persistence: getAdminFirestore() ? 'firestore-ready' : 'unavailable',
+    persistence: firestoreStatus.firestoreReady ? 'firestore-configured' : 'unavailable',
+    firestoreReadWriteVerified: firestoreStatus.serverReadWriteCapable,
   });
 });
 
