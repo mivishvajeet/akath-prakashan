@@ -111,6 +111,7 @@ import {
 import {
   getAdminFirestore,
   getAdminFirestoreAccessStatus,
+  setVercelOidcToken,
 } from './src/server/firestoreAdmin';
 import { migrateJsonSnapshotToFirestore } from './src/server/firestoreMigration';
 import {
@@ -163,7 +164,9 @@ function hydrateStoresOnce(): Promise<unknown> {
 // The Vercel catch-all function imports this Express app. Local development
 // continues to use the Vite + Express server started at the bottom of this file.
 if (process.env.VERCEL) {
-  app.use((_req: Request, _res: Response, next: NextFunction) => {
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    const oidcHeader = req.headers['x-vercel-oidc-token'];
+    setVercelOidcToken(typeof oidcHeader === 'string' ? oidcHeader : null);
     void hydrateStoresOnce().then(() => next()).catch(next);
   });
 }
