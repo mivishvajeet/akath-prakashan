@@ -321,10 +321,43 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     });
   }
 
-  if (
+  const isMutation =
     req.path.startsWith('/api/') &&
-    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())
-  ) {
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+
+  if (isMutation && process.env.VERCEL) {
+    // Serverless instances are ephemeral. Keep the response open until the
+    // Firestore write completes instead of relying on an in-memory/local file
+    // snapshot or work continuing after the function response has finished.
+    const originalSend = res.send.bind(res);
+    res.send = ((body?: unknown): Response => {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return originalSend(body as never);
+      }
+
+      if (!getAdminFirestore()) {
+        console.error(
+          '[Akath] Refusing a successful mutation: server-side Firestore is not configured.'
+        );
+        return res
+          .status(503)
+          .json({ error: 'Server database is not configured for persistent writes.' });
+      }
+
+      void persistDatabaseStateAsync()
+        .then(() => originalSend(body as never))
+        .catch((error) => {
+          console.error('[Akath] Firestore write failed:', error);
+          if (!res.headersSent) {
+            res
+              .status(503)
+              .json({ error: 'Could not persist the change. Please try again.' });
+          }
+        });
+      return res;
+    }) as Response['send'];
+  } else if (isMutation) {
+    // Preserve the existing self-hosted behavior.
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         persistDatabaseState();
@@ -1833,6 +1866,15 @@ app.post('/api/auth/sandbox-persona', (req: AuthenticatedRequest, res: Response)
 // ============================================================================
 // GOOGLE SIGN-IN POPUP + CLOUD FIRESTORE SYNCHRONIZATION ENDPOINTS
 // ============================================================================
+
+// Public deployment probe: exposes no credentials or database details.
+app.get('/api/health', (_req: Request, res: Response) => {
+  res.json({
+    ok: true,
+    runtime: process.env.VERCEL ? 'vercel-serverless' : 'express',
+    persistence: getAdminFirestore() ? 'firestore-ready' : 'unavailable',
+  });
+});
 
 app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) => {
   const ip = req.ip || '127.0.0.1';
