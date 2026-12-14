@@ -9,7 +9,7 @@
       "destination": "/assets/:path*"
     },
     {
-      "source": "/((?!assets/|manifest\\.json|404\\.html).*)",
+      "source": "/((?!api/|assets/|manifest\\.json|404\\.html).*)",
       "destination": "/index.html"
     }
   ]
