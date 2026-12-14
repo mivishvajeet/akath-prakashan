@@ -1,5 +1,5 @@
-import app from '../server';
+import app from '../server.ts';
 
-// Vercel's catch-all Node function forwards /api/* requests to the existing
-// Express router, preserving the original request URL and HTTP method.
+// Use an explicit TypeScript extension so Vercel's function bundler resolves
+// and bundles the Express application instead of leaving a bare ESM import.
 export default app;
