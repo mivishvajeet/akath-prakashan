@@ -1,7 +1,7 @@
 {
   "framework": "vite",
   "installCommand": "npm install --legacy-peer-deps",
-  "buildCommand": "npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --target=node22 --outfile=server.bundle.mjs && npx vite build",
+  "buildCommand": "npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --alias:vite=./vercel-vite-shim.ts --target=node22 --outfile=server.bundle.mjs && npx vite build",
   "outputDirectory": "dist",
   "functions": {
     "api/[...path].ts": {
