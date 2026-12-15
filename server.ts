@@ -111,6 +111,7 @@ import {
 import {
   getAdminFirestore,
   getAdminFirestoreAccessStatus,
+  setVercelOidcToken,
 } from './src/server/firestoreAdmin';
 import { migrateJsonSnapshotToFirestore } from './src/server/firestoreMigration';
 import {
@@ -146,6 +147,29 @@ import {
 
 const app = express();
 app.disable('x-powered-by');
+
+// A Vercel function instance can be reused across requests. Hydrate the shared
+// in-memory stores once per warm instance before dispatching API requests.
+let storeHydrationPromise: Promise<unknown> | null = null;
+function hydrateStoresOnce(): Promise<unknown> {
+  if (!storeHydrationPromise) {
+    storeHydrationPromise = hydrateStoresFromFirestoreAsync().catch((error) => {
+      console.error('[Akath] Firestore hydration failed:', error);
+      return { hydrated: false, collectionsLoaded: 0 };
+    });
+  }
+  return storeHydrationPromise;
+}
+
+// The Vercel catch-all function imports this Express app. Local development
+// continues to use the Vite + Express server started at the bottom of this file.
+if (process.env.VERCEL) {
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    const oidcHeader = req.headers['x-vercel-oidc-token'];
+    setVercelOidcToken(typeof oidcHeader === 'string' ? oidcHeader : null);
+    void hydrateStoresOnce().then(() => next()).catch(next);
+  });
+}
 function resolveServerPort(): number {
   const portEqArg = process.argv.find((arg) => arg.startsWith('--port='));
   if (portEqArg) {
@@ -300,10 +324,43 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     });
   }
 
-  if (
+  const isMutation =
     req.path.startsWith('/api/') &&
-    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase())
-  ) {
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase());
+
+  if (isMutation && process.env.VERCEL) {
+    // Serverless instances are ephemeral. Keep the response open until the
+    // Firestore write completes instead of relying on an in-memory/local file
+    // snapshot or work continuing after the function response has finished.
+    const originalSend = res.send.bind(res);
+    res.send = ((body?: unknown): Response => {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return originalSend(body as never);
+      }
+
+      if (!getAdminFirestore()) {
+        console.error(
+          '[Akath] Refusing a successful mutation: server-side Firestore is not configured.'
+        );
+        return res
+          .status(503)
+          .json({ error: 'Server database is not configured for persistent writes.' });
+      }
+
+      void persistDatabaseStateAsync()
+        .then(() => originalSend(body as never))
+        .catch((error) => {
+          console.error('[Akath] Firestore write failed:', error);
+          if (!res.headersSent) {
+            res
+              .status(503)
+              .json({ error: 'Could not persist the change. Please try again.' });
+          }
+        });
+      return res;
+    }) as Response['send'];
+  } else if (isMutation) {
+    // Preserve the existing self-hosted behavior.
     res.on('finish', () => {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         persistDatabaseState();
@@ -1812,6 +1869,17 @@ app.post('/api/auth/sandbox-persona', (req: AuthenticatedRequest, res: Response)
 // ============================================================================
 // GOOGLE SIGN-IN POPUP + CLOUD FIRESTORE SYNCHRONIZATION ENDPOINTS
 // ============================================================================
+
+// Public deployment probe: exposes no credentials or database details.
+app.get('/api/health', (_req: Request, res: Response) => {
+  const firestoreStatus = getAdminFirestoreAccessStatus();
+  res.json({
+    ok: true,
+    runtime: process.env.VERCEL ? 'vercel-serverless' : 'express',
+    persistence: firestoreStatus.firestoreReady ? 'firestore-configured' : 'unavailable',
+    firestoreReadWriteVerified: firestoreStatus.serverReadWriteCapable,
+  });
+});
 
 app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) => {
   const ip = req.ip || '127.0.0.1';
@@ -7361,17 +7429,21 @@ async function startServer() {
     });
   }
 
-  await hydrateStoresFromFirestoreAsync().catch(() => ({
-    hydrated: false,
-    collectionsLoaded: 0,
-  }));
+  await hydrateStoresOnce();
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Akath Prakashan Server running on http://localhost:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start Akath Prakashan server:', err);
-  process.exit(1);
-});
+// Export the Express app for Vercel's serverless function adapter.
+export default app;
+
+// Vercel imports the app as a request handler; it must not start a listener.
+// Keep the existing local Express + Vite startup for development/self-hosting.
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start Akath Prakashan server:', err);
+    process.exit(1);
+  });
+}

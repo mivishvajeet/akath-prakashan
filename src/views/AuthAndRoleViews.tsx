@@ -572,7 +572,7 @@ export const AuthPageView: React.FC<{
         ok: res.ok,
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
 
       console.info('[AUTH DEBUG] 5. Backend response shape', {
         userPresent: Boolean(data?.user),
@@ -581,7 +581,24 @@ export const AuthPageView: React.FC<{
       });
 
       if (!res.ok) {
-        setError(data.error || 'Google authentication failed.');
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : 'Google authentication service returned an invalid response.'
+        );
+        return;
+      }
+
+      // Never dereference user.role until the API response has been validated.
+      if (!data?.user || typeof data.user.role !== 'string') {
+        console.error('[Akath auth] Invalid Google auth API response', {
+          status: res.status,
+          userPresent: Boolean(data?.user),
+          rolePresent: Boolean(data?.user?.role),
+        });
+        setError(
+          'Google sign-in service returned an incomplete account response. Please try again later.'
+        );
         return;
       }
 

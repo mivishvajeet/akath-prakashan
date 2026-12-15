@@ -1,15 +1,20 @@
 {
   "framework": "vite",
   "installCommand": "npm install --legacy-peer-deps",
-  "buildCommand": "npx vite build",
+  "buildCommand": "npx esbuild server.ts --bundle --platform=node --format=esm --packages=external --alias:vite=./vercel-vite-shim.ts --target=node22 --outfile=server.bundle.mjs && npx vite build",
   "outputDirectory": "dist",
+  "functions": {
+    "api/[...path].ts": {
+      "includeFiles": "server.bundle.mjs"
+    }
+  },
   "rewrites": [
     {
       "source": "/:prefix*/assets/:path*",
       "destination": "/assets/:path*"
     },
     {
-      "source": "/((?!assets/|manifest\\.json|404\\.html).*)",
+      "source": "/((?!api/|assets/|manifest\\.json|404\\.html).*)",
       "destination": "/index.html"
     }
   ]
