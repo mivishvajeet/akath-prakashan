@@ -277,6 +277,24 @@ export const AuthPageView: React.FC<{
     lang
   );
 
+  const parseJsonSafe = async (
+    res: Response
+  ): Promise<Record<string, any> | null> => {
+    try {
+      const parsed = await res.json();
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, any>)
+        : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const isValidAuthUserPayload = (
+    data: Record<string, any> | null
+  ): data is Record<string, any> & { user: PublicUserProfile } =>
+    Boolean(data?.user && typeof data.user.role === 'string');
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -310,9 +328,23 @@ export const AuthPageView: React.FC<{
           lang,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        setError(data.error || 'Authentication failed.');
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : lang === 'mr'
+            ? 'लॉगिन करता आले नाही. कृपया पुन्हा प्रयत्न करा.'
+            : `Authentication failed (HTTP ${res.status}).`
+        );
+        return;
+      }
+      if (!isValidAuthUserPayload(data)) {
+        setError(
+          lang === 'mr'
+            ? 'सर्व्हरकडून अपूर्ण खाते प्रतिसाद मिळाला. कृपया नंतर पुन्हा प्रयत्न करा.'
+            : 'Sign-in service returned an incomplete account response. Please try again later.'
+        );
         return;
       }
 
@@ -327,6 +359,12 @@ export const AuthPageView: React.FC<{
           '/account'
         ),
       });
+    } catch {
+      setError(
+        lang === 'mr'
+          ? 'लॉगिन सर्व्हरशी संपर्क साधता आला नाही. कृपया पुन्हा प्रयत्न करा.'
+          : 'Network error while signing in. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -398,10 +436,24 @@ export const AuthPageView: React.FC<{
           lang,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        setFieldErrors(data.fieldErrors || {});
-        setError(data.error || 'Registration failed.');
+        setFieldErrors(data?.fieldErrors || {});
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : lang === 'mr'
+            ? 'नोंदणी करता आली नाही. कृपया पुन्हा प्रयत्न करा.'
+            : `Registration failed (HTTP ${res.status}).`
+        );
+        return;
+      }
+      if (!isValidAuthUserPayload(data)) {
+        setError(
+          lang === 'mr'
+            ? 'नोंदणी सेवेकडून अपूर्ण खाते प्रतिसाद मिळाला. कृपया नंतर पुन्हा प्रयत्न करा.'
+            : 'Registration service returned an incomplete account response. Please try again later.'
+        );
         return;
       }
 
@@ -420,6 +472,12 @@ export const AuthPageView: React.FC<{
             ? '/author/apply'
             : sanitizeRedirectPath(redirectPath || data.redirectTo, '/account'),
       });
+    } catch {
+      setError(
+        lang === 'mr'
+          ? 'नोंदणी सर्व्हरशी संपर्क साधता आला नाही. कृपया पुन्हा प्रयत्न करा.'
+          : 'Network error while creating your account. Please try again.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -439,9 +497,13 @@ export const AuthPageView: React.FC<{
         },
         body: JSON.stringify({ email, lang }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Request failed.');
+      const data = await parseJsonSafe(res);
+      if (!res.ok || typeof data?.message !== 'string') {
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : 'Password reset service is currently unavailable. Please try again later.'
+        );
         return;
       }
       setSuccessMsg(data.message);
@@ -449,6 +511,8 @@ export const AuthPageView: React.FC<{
         setTokenInput(data.resetTokenPreview);
         setDevTokenNotice(data.resetTokenPreview);
       }
+    } catch {
+      setError('Network error while requesting password reset.');
     } finally {
       setSubmitting(false);
     }
@@ -469,13 +533,19 @@ export const AuthPageView: React.FC<{
           lang,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Password reset failed.');
+      const data = await parseJsonSafe(res);
+      if (!res.ok || typeof data?.message !== 'string') {
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : 'Password reset failed. Please try again later.'
+        );
         return;
       }
       setSuccessMsg(data.message);
       setTimeout(() => setMode('login'), 1200);
+    } catch {
+      setError('Network error while resetting password.');
     } finally {
       setSubmitting(false);
     }
@@ -493,12 +563,18 @@ export const AuthPageView: React.FC<{
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: tokenInput, lang }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Verification failed.');
+      const data = await parseJsonSafe(res);
+      if (!res.ok || typeof data?.message !== 'string') {
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : 'Verification failed. Please try again later.'
+        );
         return;
       }
       setSuccessMsg(data.message);
+    } catch {
+      setError('Network error while verifying email.');
     } finally {
       setSubmitting(false);
     }
@@ -514,8 +590,8 @@ export const AuthPageView: React.FC<{
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ persona }),
       });
-      const data = await res.json();
-      if (res.ok && data.user) {
+      const data = await parseJsonSafe(res);
+      if (res.ok && isValidAuthUserPayload(data)) {
         setAuthSessionTokens(data.sessionToken || null, data.csrfToken || null);
         onAuthSuccess({
           user: data.user,
@@ -525,8 +601,14 @@ export const AuthPageView: React.FC<{
           redirectTo: data.redirectTo,
         });
       } else {
-        setError(data.error || 'Could not switch preview persona.');
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : 'Could not switch preview persona.'
+        );
       }
+    } catch {
+      setError('Network error while switching preview persona.');
     } finally {
       setSubmitting(false);
     }
@@ -680,16 +762,20 @@ export const AuthPageView: React.FC<{
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: clean10, lang }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Unable to send OTP.');
-        if (data.retryAfterSeconds) {
+      const data = await parseJsonSafe(res);
+      if (!res.ok || !data?.phoneMasked) {
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : 'Unable to send OTP. Please try again later.'
+        );
+        if (data?.retryAfterSeconds) {
           setOtpCooldownSec(Number(data.retryAfterSeconds));
         }
         return;
       }
       setOtpStep('verify');
-      setOtpMaskedLabel(data.phoneMasked || `+91 ${clean10}`);
+      setOtpMaskedLabel(data.phoneMasked);
       setOtpCooldownSec(Number(data.resendCooldownSeconds) || 45);
       setOtpDevPreview(data.devOtpPreview || null);
       setSuccessMsg(
@@ -729,9 +815,21 @@ export const AuthPageView: React.FC<{
           guestCart,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonSafe(res);
       if (!res.ok) {
-        setError(data.error || 'OTP verification failed.');
+        setError(
+          typeof data?.error === 'string'
+            ? data.error
+            : 'OTP verification failed.'
+        );
+        return;
+      }
+      if (!isValidAuthUserPayload(data)) {
+        setError(
+          lang === 'mr'
+            ? 'OTP सेवेकडून अपूर्ण खाते प्रतिसाद मिळाला. कृपया नंतर पुन्हा प्रयत्न करा.'
+            : 'OTP verification returned an incomplete account response. Please try again later.'
+        );
         return;
       }
       setAuthSessionTokens(data.sessionToken || null, data.csrfToken || null);

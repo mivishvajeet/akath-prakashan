@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildOrderInvoiceHtml } from '../src/utils/orderInvoice';
+import { shouldUseStaticApiAdapter } from '../src/utils/githubPagesAdapter';
 import type { OrderRecord } from '../src/types/publishing';
 
 function createSampleOrder(overrides?: Partial<OrderRecord>): OrderRecord {
@@ -95,5 +96,31 @@ describe('Storefront Utilities — Printable Order Invoice', () => {
     expect(html).not.toContain('<script>alert("xss")</script>');
     expect(html).not.toContain('<img src=x onerror=alert(1)>');
     expect(html).toContain('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;Reader');
+  });
+});
+
+describe('Static API Adapter Host Detection', () => {
+  it('does not intercept API calls on Vercel, custom domains, or local dev hosts', () => {
+    expect(shouldUseStaticApiAdapter('akath-prakashan-one.vercel.app')).toBe(false);
+    expect(shouldUseStaticApiAdapter('akath-prakashan-preview.vercel.app')).toBe(false);
+    expect(shouldUseStaticApiAdapter('shop.example.org')).toBe(false);
+    expect(shouldUseStaticApiAdapter('localhost')).toBe(false);
+    expect(shouldUseStaticApiAdapter('127.0.0.1')).toBe(false);
+    expect(shouldUseStaticApiAdapter('app-123.run.app')).toBe(false);
+  });
+
+  it('activates only for explicit static hosts or build flags', () => {
+    expect(shouldUseStaticApiAdapter('mivishvajeet.github.io')).toBe(true);
+    expect(shouldUseStaticApiAdapter('akathpublication.arthsankalp.com')).toBe(true);
+    expect(
+      shouldUseStaticApiAdapter('akath-prakashan-one.vercel.app', {
+        viteGithubPages: true,
+      })
+    ).toBe(true);
+    expect(
+      shouldUseStaticApiAdapter('custom.example.com', {
+        staticBundleActive: true,
+      })
+    ).toBe(true);
   });
 });

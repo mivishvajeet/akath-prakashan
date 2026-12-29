@@ -105,6 +105,7 @@ import {
   getDatabaseStatusSummaryAsync,
   getServerFirestoreLayer,
   hydrateStoresFromFirestoreAsync,
+  refreshAuthStoresFromFirestoreAsync,
   verifyFirebaseGoogleIdentity,
   mergeCloudBundleIntoServer,
 } from './src/server/cloudPersistence';
@@ -149,16 +150,43 @@ const app = express();
 app.disable('x-powered-by');
 
 // A Vercel function instance can be reused across requests. Hydrate the shared
-// in-memory stores once per warm instance before dispatching API requests.
-let storeHydrationPromise: Promise<unknown> | null = null;
-function hydrateStoresOnce(): Promise<unknown> {
+// in-memory stores once per successful boot, retry if an earlier attempt failed,
+// and refresh auth stores when needed across warm instances.
+let storeHydrationPromise: Promise<{ hydrated: boolean; collectionsLoaded: number }> | null = null;
+let storesHydrated = false;
+
+function hydrateStoresOnce(): Promise<{ hydrated: boolean; collectionsLoaded: number }> {
   if (!storeHydrationPromise) {
-    storeHydrationPromise = hydrateStoresFromFirestoreAsync().catch((error) => {
-      console.error('[Akath] Firestore hydration failed:', error);
-      return { hydrated: false, collectionsLoaded: 0 };
-    });
+    storeHydrationPromise = hydrateStoresFromFirestoreAsync()
+      .then((result) => {
+        if (result.hydrated) {
+          storesHydrated = true;
+        } else {
+          storeHydrationPromise = null;
+        }
+        return result;
+      })
+      .catch((error) => {
+        console.error('[Akath] Firestore hydration failed:', error);
+        storeHydrationPromise = null;
+        return { hydrated: false, collectionsLoaded: 0 };
+      });
   }
   return storeHydrationPromise;
+}
+
+function hasUnknownSessionToken(req: Request): boolean {
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME];
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : undefined;
+  const rawToken = bearerToken || cookieToken;
+  if (!rawToken) return false;
+  const tokenHash = hashOpaqueToken(rawToken);
+  return !sessionsStore.some((s) => s.tokenHash === tokenHash);
 }
 
 // The Vercel catch-all function imports this Express app. Local development
@@ -166,8 +194,24 @@ function hydrateStoresOnce(): Promise<unknown> {
 if (process.env.VERCEL) {
   app.use((req: Request, _res: Response, next: NextFunction) => {
     const oidcHeader = req.headers['x-vercel-oidc-token'];
-    setVercelOidcToken(typeof oidcHeader === 'string' ? oidcHeader : null);
-    void hydrateStoresOnce().then(() => next()).catch(next);
+    if (typeof oidcHeader === 'string' && oidcHeader.trim()) {
+      setVercelOidcToken(oidcHeader);
+    }
+    void hydrateStoresOnce()
+      .then(async (result) => {
+        if (
+          (storesHydrated || result.hydrated) &&
+          (req.path.startsWith('/api/auth/') || hasUnknownSessionToken(req))
+        ) {
+          try {
+            await refreshAuthStoresFromFirestoreAsync();
+          } catch (error) {
+            console.error('[Akath] Auth store refresh failed:', error);
+          }
+        }
+        next();
+      })
+      .catch(next);
   });
 }
 function resolveServerPort(): number {
@@ -342,6 +386,9 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
         console.error(
           '[Akath] Refusing a successful mutation: server-side Firestore is not configured.'
         );
+        if (!res.headersSent) {
+          res.removeHeader('Set-Cookie');
+        }
         return res
           .status(503)
           .json({ error: 'Server database is not configured for persistent writes.' });
@@ -352,6 +399,7 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
         .catch((error) => {
           console.error('[Akath] Firestore write failed:', error);
           if (!res.headersSent) {
+            res.removeHeader('Set-Cookie');
             res
               .status(503)
               .json({ error: 'Could not persist the change. Please try again.' });

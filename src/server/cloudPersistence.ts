@@ -387,18 +387,20 @@ export function initDatabasePersistence(refs: {
   ensureBootstrappedOwnerAdmin();
 }
 
-export function persistDatabaseState(): PersistentDatabaseSnapshot {
+function buildDatabaseSnapshot(): PersistentDatabaseSnapshot {
   persistenceVersion += 1;
   lastPersistedAt = new Date().toISOString();
 
-  const snapshot: PersistentDatabaseSnapshot = {
+  return {
     version: persistenceVersion,
     projectId: firebaseConfig.projectId,
     firestoreDatabaseId: firebaseConfig.firestoreDatabaseId,
     updatedAt: lastPersistedAt,
     users: usersStore,
-    sessions: sessionsStore.filter((s) => !s.revokedAt).slice(0, 500),
-    tokens: tokensStore.filter((t) => !t.consumedAt).slice(0, 500),
+    // Keep revoked sessions and consumed tokens in the snapshot so Firestore
+    // persists logouts and single-use token consumption across instances.
+    sessions: sessionsStore.slice(0, 500),
+    tokens: tokensStore.slice(0, 500),
     addresses: addressesStore,
     authorApplications: authorApplicationsStore,
     reviews: reviewsStore,
@@ -423,32 +425,45 @@ export function persistDatabaseState(): PersistentDatabaseSnapshot {
     inventory: exportInventoryDurableState(),
     notifications: exportNotificationsDurableState(),
   };
+}
 
-  // Only write local JSON snapshot when Firestore is NOT the active engine
-  // (or as recovery backup when AUTH_DB_WRITE_RECOVERY_JSON !== 'false')
-  if (!getAdminFirestore() || process.env.AUTH_DB_WRITE_RECOVERY_JSON !== 'false') {
-    try {
-      const dir = path.dirname(DB_STORAGE_FILE);
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      // Atomic write-then-rename prevents partial/corrupted snapshot files on crash
-      const tmpFile = `${DB_STORAGE_FILE}.${process.pid}.tmp`;
-      fs.writeFileSync(tmpFile, JSON.stringify(snapshot, null, 2), 'utf-8');
-      fs.renameSync(tmpFile, DB_STORAGE_FILE);
-    } catch {
-      // Ignore read-only filesystem errors in ephemeral containers
-    }
+function writeLocalRecoverySnapshot(snapshot: PersistentDatabaseSnapshot): void {
+  // Only write local JSON snapshot outside ephemeral Vercel serverless runtimes
+  // when Firestore is NOT the active engine (or recovery JSON is enabled).
+  if (process.env.VERCEL) return;
+  if (getAdminFirestore() && process.env.AUTH_DB_WRITE_RECOVERY_JSON === 'false') {
+    return;
   }
+  try {
+    const dir = path.dirname(DB_STORAGE_FILE);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    // Atomic write-then-rename prevents partial/corrupted snapshot files on crash
+    const tmpFile = `${DB_STORAGE_FILE}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(snapshot, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, DB_STORAGE_FILE);
+  } catch {
+    // Ignore read-only filesystem errors in ephemeral containers
+  }
+}
 
-  // Write-through to Server Admin Firestore when credentials/emulator are active
-  void syncSnapshotToFirestoreAsync(snapshot, false);
+export function persistDatabaseState(): PersistentDatabaseSnapshot {
+  const snapshot = buildDatabaseSnapshot();
+  writeLocalRecoverySnapshot(snapshot);
+
+  // On Vercel, the response middleware strictly awaits persistDatabaseStateAsync()
+  // before finishing the HTTP response; avoid a competing detached background write.
+  if (!process.env.VERCEL) {
+    void syncSnapshotToFirestoreAsync(snapshot, false);
+  }
 
   return snapshot;
 }
 
 export async function persistDatabaseStateAsync(): Promise<PersistentDatabaseSnapshot> {
-  const snapshot = persistDatabaseState();
+  const snapshot = buildDatabaseSnapshot();
+  writeLocalRecoverySnapshot(snapshot);
   if (getAdminFirestore()) {
     await syncSnapshotToFirestoreAsync(snapshot, true);
   }
@@ -473,120 +488,140 @@ export function getServerFirestoreLayer(): ServerFirestoreLayer | null {
   };
 }
 
-let firestoreSyncInFlight: Promise<void> | null = null;
-let firestoreSyncQueuedSnapshot: PersistentDatabaseSnapshot | null = null;
+let firestoreSyncChain: Promise<void> = Promise.resolve();
 
-async function syncSnapshotToFirestoreAsync(
+async function commitSnapshotToFirestoreAsync(
+  snapshot: PersistentDatabaseSnapshot
+): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) {
+    throw new Error('Server-side Firestore is not configured.');
+  }
+
+  const collections: Array<{ name: string; items: Array<{ id: string }> }> = [
+    { name: 'users', items: snapshot.users },
+    { name: 'auth_sessions', items: snapshot.sessions },
+    { name: 'auth_tokens', items: snapshot.tokens },
+    { name: 'addresses', items: snapshot.addresses },
+    { name: 'author_applications', items: snapshot.authorApplications },
+    { name: 'reviews', items: snapshot.reviews },
+    { name: 'orders', items: snapshot.orders },
+    { name: 'manuscripts', items: snapshot.manuscripts },
+    ...(snapshot.books ? [{ name: 'books', items: snapshot.books }] : []),
+    ...(snapshot.articles ? [{ name: 'articles', items: snapshot.articles }] : []),
+    ...(snapshot.authors ? [{ name: 'cms_authors', items: snapshot.authors }] : []),
+    ...(snapshot.excerpts ? [{ name: 'cms_excerpts', items: snapshot.excerpts }] : []),
+    ...(snapshot.readingLists ? [{ name: 'cms_reading_lists', items: snapshot.readingLists }] : []),
+    ...(snapshot.promotions ? [{ name: 'cms_promotions', items: snapshot.promotions }] : []),
+    ...(snapshot.inquiries ? [{ name: 'inquiries', items: snapshot.inquiries }] : []),
+    ...(snapshot.subscribers ? [{ name: 'newsletter', items: snapshot.subscribers }] : []),
+    ...(snapshot.securityAuditLogs ? [{ name: 'security_audit_logs', items: snapshot.securityAuditLogs }] : []),
+    ...(snapshot.adminNotifications ? [{ name: 'admin_notifications', items: snapshot.adminNotifications }] : []),
+    ...(snapshot.inventoryMovements ? [{ name: 'inventory_movements', items: snapshot.inventoryMovements }] : []),
+    ...(snapshot.mediaAssets ? [{ name: 'media_assets', items: snapshot.mediaAssets }] : []),
+    ...(snapshot.analyticsEvents ? [{ name: 'analytics_events', items: snapshot.analyticsEvents }] : []),
+    ...(snapshot.cmsBackups
+      ? [
+          {
+            name: 'cms_backups',
+            items: snapshot.cmsBackups.map((b) => ({ ...b, id: b.snapshotId })),
+          },
+        ]
+      : []),
+    ...(snapshot.notifications ? [{ name: 'notifications', items: snapshot.notifications }] : []),
+  ];
+
+  const ops: Array<{ col: string; id: string; data: Record<string, unknown> }> = [];
+  for (const group of collections) {
+    for (const item of group.items) {
+      if (item && typeof item.id === 'string' && item.id.trim()) {
+        ops.push({
+          col: group.name,
+          id: item.id.trim(),
+          data: stripUndefinedDeep(item as unknown as Record<string, unknown>),
+        });
+      }
+    }
+  }
+  if (snapshot.siteConfig) {
+    ops.push({
+      col: 'site_config',
+      id: 'public',
+      data: stripUndefinedDeep(snapshot.siteConfig as unknown as Record<string, unknown>),
+    });
+  }
+  if (snapshot.cashfree?.payments) {
+    for (const p of snapshot.cashfree.payments) {
+      if (p && typeof p.orderId === 'string' && p.orderId.trim()) {
+        ops.push({
+          col: 'cashfree_payments',
+          id: p.orderId.trim(),
+          data: stripUndefinedDeep(p as unknown as Record<string, unknown>),
+        });
+      }
+    }
+  }
+  if (snapshot.inventory?.transactions) {
+    for (const tx of snapshot.inventory.transactions) {
+      if (tx && typeof tx.id === 'string' && tx.id.trim()) {
+        ops.push({
+          col: 'inventory_transactions',
+          id: tx.id.trim(),
+          data: stripUndefinedDeep(tx as unknown as Record<string, unknown>),
+        });
+      }
+    }
+  }
+
+  const CHUNK = 400;
+  for (let i = 0; i < ops.length; i += CHUNK) {
+    const batch = db.batch();
+    for (const op of ops.slice(i, i + CHUNK)) {
+      batch.set(db.collection(op.col).doc(op.id), op.data, { merge: true });
+    }
+    await batch.commit();
+  }
+}
+
+function syncSnapshotToFirestoreAsync(
   snapshot: PersistentDatabaseSnapshot,
   throwOnError = false
 ): Promise<void> {
-  const db = getAdminFirestore();
-  if (!db) return;
-
-  if (firestoreSyncInFlight) {
-    firestoreSyncQueuedSnapshot = snapshot;
-    await firestoreSyncInFlight;
-    return;
+  if (!getAdminFirestore()) {
+    return throwOnError
+      ? Promise.reject(new Error('Server-side Firestore is not configured.'))
+      : Promise.resolve();
   }
 
-  firestoreSyncInFlight = (async () => {
-    try {
-      const collections: Array<{ name: string; items: Array<{ id: string }> }> = [
-        { name: 'users', items: snapshot.users },
-        { name: 'auth_sessions', items: snapshot.sessions },
-        { name: 'auth_tokens', items: snapshot.tokens },
-        { name: 'addresses', items: snapshot.addresses },
-        { name: 'author_applications', items: snapshot.authorApplications },
-        { name: 'reviews', items: snapshot.reviews },
-        { name: 'orders', items: snapshot.orders },
-        { name: 'manuscripts', items: snapshot.manuscripts },
-        ...(snapshot.books ? [{ name: 'books', items: snapshot.books }] : []),
-        ...(snapshot.articles ? [{ name: 'articles', items: snapshot.articles }] : []),
-        ...(snapshot.authors ? [{ name: 'cms_authors', items: snapshot.authors }] : []),
-        ...(snapshot.excerpts ? [{ name: 'cms_excerpts', items: snapshot.excerpts }] : []),
-        ...(snapshot.readingLists ? [{ name: 'cms_reading_lists', items: snapshot.readingLists }] : []),
-        ...(snapshot.promotions ? [{ name: 'cms_promotions', items: snapshot.promotions }] : []),
-        ...(snapshot.inquiries ? [{ name: 'inquiries', items: snapshot.inquiries }] : []),
-        ...(snapshot.subscribers ? [{ name: 'newsletter', items: snapshot.subscribers }] : []),
-        ...(snapshot.securityAuditLogs ? [{ name: 'security_audit_logs', items: snapshot.securityAuditLogs }] : []),
-        ...(snapshot.adminNotifications ? [{ name: 'admin_notifications', items: snapshot.adminNotifications }] : []),
-        ...(snapshot.inventoryMovements ? [{ name: 'inventory_movements', items: snapshot.inventoryMovements }] : []),
-        ...(snapshot.mediaAssets ? [{ name: 'media_assets', items: snapshot.mediaAssets }] : []),
-        ...(snapshot.analyticsEvents ? [{ name: 'analytics_events', items: snapshot.analyticsEvents }] : []),
-        ...(snapshot.cmsBackups
-          ? [
-              {
-                name: 'cms_backups',
-                items: snapshot.cmsBackups.map((b) => ({ ...b, id: b.snapshotId })),
-              },
-            ]
-          : []),
-        ...(snapshot.notifications ? [{ name: 'notifications', items: snapshot.notifications }] : []),
-      ];
+  // Serialize writes without swallowing errors from callers expecting strict durability.
+  const run = firestoreSyncChain.then(
+    () => commitSnapshotToFirestoreAsync(snapshot),
+    () => commitSnapshotToFirestoreAsync(snapshot)
+  );
+  firestoreSyncChain = run.catch(() => {});
+  return throwOnError ? run : run.catch(() => {});
+}
 
-      const ops: Array<{ col: string; id: string; data: Record<string, unknown> }> = [];
-      for (const group of collections) {
-        for (const item of group.items) {
-          if (item && typeof item.id === 'string' && item.id.trim()) {
-            ops.push({
-              col: group.name,
-              id: item.id.trim(),
-              data: stripUndefinedDeep(item as unknown as Record<string, unknown>),
-            });
-          }
-        }
-      }
-      if (snapshot.siteConfig) {
-        ops.push({
-          col: 'site_config',
-          id: 'public',
-          data: stripUndefinedDeep(snapshot.siteConfig as unknown as Record<string, unknown>),
-        });
-      }
-      if (snapshot.cashfree?.payments) {
-        for (const p of snapshot.cashfree.payments) {
-          if (p && typeof p.orderId === 'string' && p.orderId.trim()) {
-            ops.push({
-              col: 'cashfree_payments',
-              id: p.orderId.trim(),
-              data: stripUndefinedDeep(p as unknown as Record<string, unknown>),
-            });
-          }
-        }
-      }
-      if (snapshot.inventory?.transactions) {
-        for (const tx of snapshot.inventory.transactions) {
-          if (tx && typeof tx.id === 'string' && tx.id.trim()) {
-            ops.push({
-              col: 'inventory_transactions',
-              id: tx.id.trim(),
-              data: stripUndefinedDeep(tx as unknown as Record<string, unknown>),
-            });
-          }
-        }
-      }
+/**
+ * Refreshes user, session, and single-use token stores from Firestore so warm
+ * serverless instances observe sign-ups, revocations, and password resets made
+ * on other instances.
+ */
+export async function refreshAuthStoresFromFirestoreAsync(): Promise<boolean> {
+  const layer = getServerFirestoreLayer();
+  if (!layer) return false;
 
-      const CHUNK = 400;
-      for (let i = 0; i < ops.length; i += CHUNK) {
-        const batch = db.batch();
-        for (const op of ops.slice(i, i + CHUNK)) {
-          batch.set(db.collection(op.col).doc(op.id), op.data, { merge: true });
-        }
-        await batch.commit();
-      }
-    } catch (err) {
-      if (throwOnError) throw err;
-    } finally {
-      firestoreSyncInFlight = null;
-      const queued = firestoreSyncQueuedSnapshot;
-      firestoreSyncQueuedSnapshot = null;
-      if (queued) {
-        void syncSnapshotToFirestoreAsync(queued, false);
-      }
-    }
-  })();
+  const [users, sessions, tokens] = await Promise.all([
+    layer.repos.users.listAll(),
+    layer.repos.sessions.listAll(),
+    layer.repos.tokens.listAll(),
+  ]);
 
-  await firestoreSyncInFlight;
+  if (users.length > 0) mergeById(usersStore, users);
+  if (sessions.length > 0) mergeById(sessionsStore, sessions);
+  if (tokens.length > 0) mergeById(tokensStore, tokens);
+  ensureBootstrappedOwnerAdmin();
+  return true;
 }
 
 /**

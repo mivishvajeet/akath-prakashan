@@ -763,7 +763,32 @@ async function handleStaticApiRequest(
     return jsonResponse({ reviews: [] });
   }
 
+  // Never fake HTTP 200 { ok: true } for unsupported auth endpoints in static mode
+  if (pathname.startsWith('/api/auth/')) {
+    return jsonResponse(
+      {
+        error:
+          'Authentication API is unavailable in static preview mode. Please use a live backend deployment.',
+        code: 'AUTH_UNAVAILABLE_STATIC_MODE',
+      },
+      501
+    );
+  }
+
   return jsonResponse({ ok: true });
+}
+
+export function shouldUseStaticApiAdapter(
+  hostname: string,
+  flags?: { staticBundleActive?: boolean; viteGithubPages?: boolean }
+): boolean {
+  const normalizedHost = (hostname || '').trim().toLowerCase();
+  return Boolean(
+    flags?.staticBundleActive ||
+      flags?.viteGithubPages ||
+      normalizedHost.endsWith('.github.io') ||
+      normalizedHost.endsWith('.arthsankalp.com')
+  );
 }
 
 export function installGitHubPagesStaticAdapter(): void {
@@ -787,20 +812,10 @@ export function installGitHubPagesStaticAdapter(): void {
   }
 
   const hostname = window.location.hostname;
-  const isBackendDevOrPreviewHost =
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname.endsWith('.run.app');
-
-  const isExplicitStaticHost =
-    Boolean((window as any).__AKATH_STATIC_BUNDLE_ACTIVE__) ||
-    hostname.endsWith('.github.io') ||
-    hostname.endsWith('.arthsankalp.com') ||
-    hostname.endsWith('.vercel.app') ||
-    hostname.endsWith('.netlify.app') ||
-    hostname.endsWith('.pages.dev') ||
-    !isBackendDevOrPreviewHost ||
-    (import.meta as any).env?.VITE_GITHUB_PAGES === 'true';
+  const isExplicitStaticHost = shouldUseStaticApiAdapter(hostname, {
+    staticBundleActive: Boolean((window as any).__AKATH_STATIC_BUNDLE_ACTIVE__),
+    viteGithubPages: (import.meta as any).env?.VITE_GITHUB_PAGES === 'true',
+  });
 
   if (!isExplicitStaticHost) {
     return;
