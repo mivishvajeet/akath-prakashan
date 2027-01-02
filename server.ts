@@ -5148,6 +5148,14 @@ app.post('/api/payments/create', async (req: AuthenticatedRequest, res: Response
       booksStore,
       'Released reservation after Cashfree session creation failure'
     );
+    if (fsLayer) {
+      await fsLayer.inventory
+        .releaseReservation(
+          order.id,
+          'Released reservation after Cashfree session creation failure'
+        )
+        .catch(() => {});
+    }
     res.status(502).json({
       error:
         err instanceof Error
@@ -5158,7 +5166,7 @@ app.post('/api/payments/create', async (req: AuthenticatedRequest, res: Response
   }
 });
 
-app.get('/api/payments/:orderId/status', (req: AuthenticatedRequest, res: Response) => {
+app.get('/api/payments/:orderId/status', async (req: AuthenticatedRequest, res: Response) => {
   releaseExpiredReservationsSync(booksStore);
   const orderId = sanitizeText(req.params.orderId, 128);
   const order = ordersStore.find(
@@ -5183,6 +5191,12 @@ app.get('/api/payments/:orderId/status', (req: AuthenticatedRequest, res: Respon
     latest.status = 'expired';
     latest.updatedAt = new Date().toISOString();
     releaseStockReservationForOrder(order.id, booksStore, 'UPI session expired');
+    const fsLayer = getServerFirestoreLayer();
+    if (fsLayer) {
+      await fsLayer.inventory
+        .releaseReservation(order.id, 'UPI session expired')
+        .catch(() => {});
+    }
   }
 
   const normalizedPaymentStatus =
@@ -5505,11 +5519,14 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
   }
 
   if (isFailed && order.paymentStatus !== 'verified') {
-    releaseStockReservationForOrder(
-      order.id,
-      booksStore,
-      `Cashfree UPI payment ${paymentStatusRaw || 'FAILED'}`
-    );
+    const failReason = `Cashfree UPI payment ${paymentStatusRaw || 'FAILED'}`;
+    releaseStockReservationForOrder(order.id, booksStore, failReason);
+    const fsLayerFail = getServerFirestoreLayer();
+    if (fsLayerFail) {
+      await fsLayerFail.inventory
+        .releaseReservation(order.id, failReason)
+        .catch(() => {});
+    }
     order.paymentStatus = 'failed';
     order.orderStatus = 'payment_failed';
     order.updatedAt = nowIso;
@@ -5690,11 +5707,14 @@ app.post('/api/payments/:orderId/reconcile', async (req: AuthenticatedRequest, r
     (remoteStatus.status === 'failed' || remoteStatus.status === 'expired') &&
     order.paymentStatus !== 'verified'
   ) {
-    releaseStockReservationForOrder(
-      order.id,
-      booksStore,
-      `Cashfree UPI reconcile status: ${remoteStatus.status}`
-    );
+    const reconcileFailReason = `Cashfree UPI reconcile status: ${remoteStatus.status}`;
+    releaseStockReservationForOrder(order.id, booksStore, reconcileFailReason);
+    const fsLayerRec = getServerFirestoreLayer();
+    if (fsLayerRec) {
+      await fsLayerRec.inventory
+        .releaseReservation(order.id, reconcileFailReason)
+        .catch(() => {});
+    }
     order.paymentStatus = 'failed';
     order.orderStatus = 'payment_failed';
     order.updatedAt = nowIso;
@@ -7103,6 +7123,12 @@ app.patch(
       });
     } else if (newStatus === 'cancelled' && order.paymentStatus !== 'verified') {
       releaseStockReservationForOrder(order.id, booksStore, 'Order cancelled by admin');
+      const fsLayerCanc = getServerFirestoreLayer();
+      if (fsLayerCanc) {
+        void fsLayerCanc.inventory
+          .releaseReservation(order.id, 'Order cancelled by admin')
+          .catch(() => {});
+      }
     }
 
     res.json({ order });

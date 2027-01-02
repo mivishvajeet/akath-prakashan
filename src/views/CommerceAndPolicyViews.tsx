@@ -20,6 +20,10 @@ import {
 } from '../utils/validation';
 import { authFetch } from '../utils/authSession';
 import {
+  launchCashfreeCheckout,
+  resolveCashfreeSdkMode,
+} from '../utils/cashfreeSdk';
+import {
   Trash2,
   ArrowRight,
   ArrowLeft,
@@ -924,11 +928,41 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
       bhim?: string;
     };
     expiresAt: string;
+    cashfreeEnv?: 'production' | 'sandbox';
   } | null>(null);
   const [cfChannel, setCfChannel] = useState<'intent' | 'qrcode'>(() =>
     typeof window !== 'undefined' && window.innerWidth < 768 ? 'intent' : 'qrcode'
   );
   const [cfStatusMsg, setCfStatusMsg] = useState<string | null>(null);
+  const [cfLaunchingSdk, setCfLaunchingSdk] = useState(false);
+
+  const handleOpenCashfreeModal = async () => {
+    if (!cfSession || !pendingOrder || cfLaunchingSdk) return;
+    setCfLaunchingSdk(true);
+    setCfStatusMsg(null);
+    try {
+      const result = await launchCashfreeCheckout({
+        paymentSessionId: cfSession.paymentSessionId,
+        sessionMode: cfSession.mode,
+        cashfreeEnv: cfSession.cashfreeEnv,
+      });
+      if (result.error?.message) {
+        setCfStatusMsg(result.error.message);
+      }
+      // Always reconcile payment status strictly with the authoritative backend
+      await handleCashfreeReconcile();
+    } catch (err) {
+      setCfStatusMsg(
+        err instanceof Error
+          ? err.message
+          : lang === 'mr'
+          ? 'Cashfree पेमेंट विंडो उघडता आली नाही.'
+          : 'Unable to open Cashfree checkout modal.'
+      );
+    } finally {
+      setCfLaunchingSdk(false);
+    }
+  };
 
   const initiateCashfreeUpiSession = async (
     order: OrderRecord,
@@ -1384,9 +1418,26 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                         )}
 
                         <div className="flex flex-wrap items-center gap-3 pt-1">
+                          {resolveCashfreeSdkMode(cfSession.mode, cfSession.cashfreeEnv) && (
+                            <button
+                              type="button"
+                              disabled={submitting || cfLaunchingSdk}
+                              data-testid="cashfree-open-checkout-btn"
+                              onClick={() => void handleOpenCashfreeModal()}
+                              className="px-5 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-[13.5px] font-semibold cursor-pointer"
+                            >
+                              {cfLaunchingSdk
+                                ? lang === 'mr'
+                                  ? 'Cashfree उघडत आहे...'
+                                  : 'Opening Cashfree...'
+                                : lang === 'mr'
+                                ? `Cashfree UPI ने सुरक्षित पैसे भरा (₹${pendingOrder.grandTotal})`
+                                : `Pay Securely via Cashfree UPI (₹${pendingOrder.grandTotal})`}
+                            </button>
+                          )}
                           <button
                             type="button"
-                            disabled={submitting}
+                            disabled={submitting || cfLaunchingSdk}
                             data-testid="cashfree-check-status-btn"
                             onClick={() => handleCashfreeReconcile()}
                             className="px-4 py-2.5 rounded-xl bg-[#FFFDF7] border border-[#243B8A]/30 text-[#243B8A] text-[13px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#243B8A]/5 cursor-pointer"
@@ -1396,7 +1447,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                               {lang === 'mr' ? 'UPI स्थिती तपासा' : 'Check UPI Status'}
                             </span>
                           </button>
-                          {cfSession.mode === 'sandbox_simulated' && (
+                          {import.meta.env.DEV && cfSession.mode === 'sandbox_simulated' && (
                             <button
                               type="button"
                               disabled={submitting}

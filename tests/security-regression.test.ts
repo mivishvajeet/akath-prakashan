@@ -19,6 +19,10 @@ import {
   computeCashfreeWebhookSignature,
 } from '../src/server/cashfreeService';
 import { buildOrderPayload } from '../src/firebase/client';
+import {
+  launchCashfreeCheckout,
+  resolveCashfreeSdkMode,
+} from '../src/utils/cashfreeSdk';
 import { verifyFirebaseGoogleIdentity } from '../src/server/cloudPersistence';
 import { shouldUseStaticApiAdapter } from '../src/utils/githubPagesAdapter';
 import { authFetch, setAuthSessionTokens } from '../src/utils/authSession';
@@ -432,5 +436,24 @@ describe('Security Regression Suite', () => {
     expect(payload.grandTotal).toBe(
       (payload.subtotal as number) + (payload.shippingCost as number)
     );
+  });
+
+  it('maps Cashfree SDK modes strictly and blocks simulated sessions', async () => {
+    expect(resolveCashfreeSdkMode('cashfree_live')).toBe('production');
+    expect(resolveCashfreeSdkMode('cashfree_sandbox')).toBe('sandbox');
+    expect(resolveCashfreeSdkMode('sandbox_simulated', 'production')).toBeNull();
+    await expect(
+      launchCashfreeCheckout({
+        paymentSessionId: 'session_sandbox_abc',
+        sessionMode: 'sandbox_simulated',
+        cashfreeEnv: 'production',
+      })
+    ).rejects.toThrow(/simulated/i);
+    await expect(
+      launchCashfreeCheckout({
+        paymentSessionId: '   ',
+        sessionMode: 'cashfree_live',
+      })
+    ).rejects.toThrow(/paymentSessionId/i);
   });
 });
