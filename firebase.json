@@ -1,5 +1,6 @@
 {
   "firestore": {
+    "database": "ai-studio-akathprakashan-d885a1fd-1951-4f15-bdee-2d07b6d9f5bb",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
