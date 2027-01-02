@@ -9,9 +9,10 @@ import {
   type ServiceAccount,
 } from 'firebase-admin/app';
 import { getAuth as getAdminAuth, type Auth as AdminAuth } from 'firebase-admin/auth';
+import { Firestore as CloudFirestore } from '@google-cloud/firestore';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { ExternalAccountClient } from 'google-auth-library';
+import { ExternalAccountClient, GoogleAuth } from 'google-auth-library';
 
 export type CredentialSource =
   | 'emulator'
@@ -55,11 +56,8 @@ export function setVercelOidcToken(token: string | null): void {
 const FIRESTORE_ADMIN_APP_NAME = 'akath-admin-firestore';
 
 function resolveServiceAccountFromEnv(): {
-  credential:
-    | ReturnType<typeof cert>
-    | ReturnType<typeof applicationDefault>
-    | { getAccessToken: () => Promise<{ access_token: string; expires_in: number }> }
-    | null;
+  credential: ReturnType<typeof cert> | ReturnType<typeof applicationDefault> | null;
+  googleAuth?: GoogleAuth;
   source: CredentialSource;
   error?: string;
 } {
@@ -110,13 +108,11 @@ function resolveServiceAccountFromEnv(): {
 
       return {
         source: 'vercel-workload-identity-federation',
-        credential: {
-          getAccessToken: async () => {
-            const { token } = await authClient.getAccessToken();
-            if (!token) throw new Error('Google Workload Identity Federation returned no access token.');
-            return { access_token: token, expires_in: 3600 };
-          },
-        },
+        credential: null,
+        googleAuth: new GoogleAuth({
+          authClient,
+          projectId: firebaseConfig.projectId,
+        }),
       };
     } catch (err) {
       return {
@@ -202,6 +198,24 @@ export function getAdminFirestore(): Firestore | null {
   }
 
   try {
+    const dbId = firebaseConfig.firestoreDatabaseId;
+
+    // firebase-admin/firestore rejects custom OAuth/WIF credential objects, so
+    // construct the underlying @google-cloud/firestore client directly with
+    // GoogleAuth wrapping ExternalAccountClient for Vercel OIDC federation.
+    if (resolved.source === 'vercel-workload-identity-federation' && resolved.googleAuth) {
+      const firestoreSettings = {
+        projectId: firebaseConfig.projectId,
+        ...(dbId && dbId !== '(default)' ? { databaseId: dbId } : {}),
+        auth: resolved.googleAuth,
+      };
+      cachedFirestore = new CloudFirestore(
+        firestoreSettings as ConstructorParameters<typeof CloudFirestore>[0]
+      ) as unknown as Firestore;
+      initErrorMessage = null;
+      return cachedFirestore;
+    }
+
     const existing = getAdminApps().find((a) => a.name === FIRESTORE_ADMIN_APP_NAME);
     if (existing) {
       cachedAdminApp = existing;
@@ -225,7 +239,6 @@ export function getAdminFirestore(): Firestore | null {
       return null;
     }
 
-    const dbId = firebaseConfig.firestoreDatabaseId;
     cachedFirestore =
       dbId && dbId !== '(default)' && resolved.source !== 'emulator'
         ? getFirestore(cachedAdminApp, dbId)
@@ -304,7 +317,7 @@ export function getAdminFirestoreAccessStatus(): AdminFirestoreAccessStatus {
     : 'Configure Vercel Workload Identity Federation (GCP_PROJECT_NUMBER, GCP_WORKLOAD_IDENTITY_POOL_ID, GCP_WORKLOAD_IDENTITY_POOL_PROVIDER_ID, GCP_SERVICE_ACCOUNT_EMAIL), GOOGLE_APPLICATION_CREDENTIALS, FIREBASE_SERVICE_ACCOUNT_JSON, or FIRESTORE_EMULATOR_HOST to enable server-side Firestore persistence.';
 
   return {
-    adminAppInitialized: Boolean(cachedAdminApp || cachedAuthApp),
+    adminAppInitialized: Boolean(cachedAdminApp || cachedAuthApp || cachedFirestore),
     authReady: true,
     firestoreReady: Boolean(db),
     credentialSource: detectedCredentialSource,

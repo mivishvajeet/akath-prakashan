@@ -31,7 +31,8 @@
     "vite": ">=5.0.0",
     "vitest": "^5.1.2",
     "zod": "^4.6.7",
-    "google-auth-library": "^10.9.1"
+    "google-auth-library": "^10.9.1",
+    "@google-cloud/firestore": "^9.4.1"
   },
   "devDependencies": {
     "@resvg/resvg-js": "^2.6.2",
