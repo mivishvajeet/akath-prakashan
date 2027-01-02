@@ -29,6 +29,7 @@ import {
 import {
   dispatchBilingualNotifications,
   retryNotificationById,
+  sendTransactionalAuthEmail,
   notificationsOutboxStore,
   exportNotificationsDurableState,
   hydrateNotificationsDurableState,
@@ -642,6 +643,53 @@ describe('Client SDK <-> firestore.rules Schema Parity & IAM-Free Admin SDK Guar
     expect(persistenceSrc).not.toContain('firebase-admin/firestore');
     expect(persistenceSrc).not.toContain('verifyIdToken(rawToken, true)');
     expect(persistenceSrc).not.toContain('.getUser(');
+  });
+
+  it('sends transactional auth emails via outbox fallback without key and via Resend when configured', async () => {
+    const prevKey = process.env.RESEND_API_KEY;
+    const prevProvider = process.env.EMAIL_PROVIDER;
+    const origFetch = globalThis.fetch;
+
+    try {
+      delete process.env.RESEND_API_KEY;
+      delete process.env.EMAIL_PROVIDER;
+      const fallbackRes = await sendTransactionalAuthEmail({
+        to: 'reader@example.com',
+        purpose: 'email_verification',
+        token: 'tok-verify-123',
+        name: 'Test Reader',
+      });
+      expect(fallbackRes.delivered).toBe(false);
+      expect(fallbackRes.channel).toBe('outbox');
+
+      process.env.RESEND_API_KEY = 're_test_key';
+      let capturedUrl = '';
+      let capturedBody = '';
+      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        capturedUrl = String(input);
+        capturedBody = String(init?.body || '');
+        return new Response(JSON.stringify({ id: 'email_123' }), { status: 200 });
+      }) as typeof fetch;
+
+      const sentRes = await sendTransactionalAuthEmail({
+        to: 'reader@example.com',
+        purpose: 'password_reset',
+        token: 'tok-reset-456',
+        name: 'Test Reader',
+        appBaseUrl: 'https://akath-prakashan-one.vercel.app',
+      });
+      expect(sentRes.delivered).toBe(true);
+      expect(sentRes.channel).toBe('resend');
+      expect(capturedUrl).toBe('https://api.resend.com/emails');
+      expect(capturedBody).toContain('reset-password?token=tok-reset-456');
+      expect(capturedBody).toContain('https://akath-prakashan-one.vercel.app');
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = prevKey;
+      if (prevProvider === undefined) delete process.env.EMAIL_PROVIDER;
+      else process.env.EMAIL_PROVIDER = prevProvider;
+    }
   });
 });
 

@@ -146,6 +146,56 @@ async function sendViaResend(to: string, subject: string, text: string): Promise
   }
 }
 
+export async function sendTransactionalAuthEmail(input: {
+  to: string;
+  purpose: 'email_verification' | 'password_reset';
+  token: string;
+  name?: string;
+  appBaseUrl?: string;
+}): Promise<{ delivered: boolean; channel: 'resend' | 'outbox'; error?: string }> {
+  const baseUrl = (
+    input.appBaseUrl ||
+    process.env.APP_BASE_URL ||
+    (process.env.VERCEL ? 'https://akath-prakashan-one.vercel.app' : 'http://localhost:3000')
+  )
+    .trim()
+    .replace(/\/+$/, '');
+
+  const isReset = input.purpose === 'password_reset';
+  const actionUrl = `${baseUrl}/${isReset ? 'reset-password' : 'verify-email'}?token=${encodeURIComponent(
+    input.token
+  )}`;
+  const recipientName = (input.name || '').trim() || 'वाचक / Reader';
+
+  const subject = isReset
+    ? 'अकथ प्रकाशन — पासवर्ड रीसेट लिंक | Password Reset'
+    : 'अकथ प्रकाशन — ईमेल पडताळणी | Verify Your Email';
+
+  const bodyText = isReset
+    ? `नमस्कार ${recipientName},\n\nपासवर्ड बदलण्यासाठी खालील लिंक उघडा किंवा एकदाच वापरता येणारे टोकन प्रविष्ट करा (३० मिनिटांसाठी वैध):\n${actionUrl}\n\nटोकन: ${input.token}\n\nजर तुम्ही ही विनंती केली नसेल, तर कृपया हा ईमेल दुर्लक्षित करा.\n\n—\nHello ${recipientName},\nOpen the link below or paste the single-use token to reset your Akath Prakashan password (valid for 30 minutes):\n${actionUrl}\n\nToken: ${input.token}\n\nIf you did not request this, you can safely ignore this email.`
+    : `नमस्कार ${recipientName},\n\nअकथ प्रकाशन खात्याची ईमेल पडताळणी पूर्ण करण्यासाठी खालील लिंक उघडा किंवा टोकन प्रविष्ट करा (२४ तासांसाठी वैध):\n${actionUrl}\n\nटोकन: ${input.token}\n\n—\nHello ${recipientName},\nPlease verify your Akath Prakashan account email using the link below or the single-use token (valid for 24 hours):\n${actionUrl}\n\nToken: ${input.token}`;
+
+  const emailProvider = (process.env.EMAIL_PROVIDER || '').trim().toLowerCase();
+  const hasResend = Boolean((process.env.RESEND_API_KEY || '').trim());
+  const shouldUseResend =
+    emailProvider === 'resend' || (emailProvider !== 'smtp' && emailProvider !== 'outbox' && hasResend);
+
+  if (shouldUseResend && hasResend) {
+    const result = await sendViaResend(input.to, subject, bodyText);
+    return {
+      delivered: result.ok,
+      channel: 'resend',
+      ...(result.ok ? {} : { error: result.error }),
+    };
+  }
+
+  return {
+    delivered: false,
+    channel: 'outbox',
+    error: 'RESEND_API_KEY not configured (email recorded in outbox fallback).',
+  };
+}
+
 async function sendViaWhatsAppCloudApi(phone10: string, text: string): Promise<{ ok: boolean; error?: string }> {
   const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
   const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();

@@ -253,6 +253,18 @@ export const AuthPageView: React.FC<{
   const [newResetPassword, setNewResetPassword] = useState('');
   const [devTokenNotice, setDevTokenNotice] = useState<string | null>(null);
 
+  const showDevSandboxDemo =
+    import.meta.env.DEV ||
+    (typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1' ||
+        window.location.hostname.endsWith('.run.app') ||
+        window.location.hostname.endsWith('.github.io') ||
+        Boolean(
+          (window as { __AKATH_STATIC_BUNDLE_ACTIVE__?: boolean })
+            .__AKATH_STATIC_BUNDLE_ACTIVE__
+        )));
+
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -262,6 +274,15 @@ export const AuthPageView: React.FC<{
     setMode(initialMode);
     setError(null);
     setFieldErrors({});
+    if (
+      typeof window !== 'undefined' &&
+      (initialMode === 'reset-password' || initialMode === 'verify-email')
+    ) {
+      const urlToken = new URLSearchParams(window.location.search).get('token');
+      if (urlToken && urlToken.trim()) {
+        setTokenInput(urlToken.trim());
+      }
+    }
   }, [initialMode]);
 
   useEffect(() => {
@@ -619,17 +640,7 @@ export const AuthPageView: React.FC<{
     setFieldErrors({});
     setSubmitting(true);
     try {
-      console.info('[AUTH DEBUG] 1. Google sign-in started');
-
       const googleAuth = await signInWithGooglePopup();
-
-      console.info('[AUTH DEBUG] 2. Firebase popup completed', {
-        uidPresent: Boolean(googleAuth?.uid),
-        emailPresent: Boolean(googleAuth?.email),
-        idTokenPresent: Boolean(googleAuth?.idToken),
-      });
-
-      console.info('[AUTH DEBUG] 3. Calling /api/auth/google');
 
       const res = await fetch('/api/auth/google', {
         method: 'POST',
@@ -649,18 +660,8 @@ export const AuthPageView: React.FC<{
           lang,
         }),
       });
-      console.info('[AUTH DEBUG] 4. Backend response received', {
-        status: res.status,
-        ok: res.ok,
-      });
 
       const data = await res.json().catch(() => null);
-
-      console.info('[AUTH DEBUG] 5. Backend response shape', {
-        userPresent: Boolean(data?.user),
-        rolePresent: Boolean(data?.user?.role),
-        sessionTokenPresent: Boolean(data?.sessionToken),
-      });
 
       if (!res.ok) {
         setError(
@@ -867,58 +868,60 @@ export const AuthPageView: React.FC<{
         }}
       />
       <div className="relative z-10 max-w-[980px] mx-auto space-y-6">
-        {/* Top Instant Demo Role & Admin Console Banner */}
-        <div
-          data-testid="auth-page-demo-banner"
-          className="bg-[#243B8A] text-[#FFFDF7] rounded-2xl p-4 sm:p-5 border border-[#1B2D6B] flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
-        >
-          <div className="space-y-0.5">
-            <div className="inline-flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wider text-[#FFD966]">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
+        {/* Top Instant Demo Role & Admin Console Banner (dev/preview only) */}
+        {showDevSandboxDemo && (
+          <div
+            data-testid="auth-page-demo-banner"
+            className="bg-[#243B8A] text-[#FFFDF7] rounded-2xl p-4 sm:p-5 border border-[#1B2D6B] flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
+          >
+            <div className="space-y-0.5">
+              <div className="inline-flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wider text-[#FFD966]">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'mr'
+                    ? 'झटपट डेमो प्रवेश (१-क्लिक सर्व्हर सत्र)'
+                    : '1-Click Live Role & Admin Console Demo'}
+                </span>
+              </div>
+              <p className="text-[13px] text-[#FFFDF7]/85">
                 {lang === 'mr'
-                  ? 'झटपट डेमो प्रवेश (१-क्लिक सर्व्हर सत्र)'
-                  : '1-Click Live Role & Admin Console Demo'}
-              </span>
+                  ? 'पासवर्ड न टाकता थेट प्रशासक कक्ष (Admin Console), लेखक पोर्टल किंवा वाचक खात्याची चाचणी करा:'
+                  : 'Test the live Admin Console, Author Studio, or Reader Account with 1 click:'}
+              </p>
             </div>
-            <p className="text-[13px] text-[#FFFDF7]/85">
-              {lang === 'mr'
-                ? 'पासवर्ड न टाकता थेट प्रशासक कक्ष (Admin Console), लेखक पोर्टल किंवा वाचक खात्याची चाचणी करा:'
-                : 'Test the live Admin Console, Author Studio, or Reader Account with 1 click:'}
-            </p>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="top-sandbox-admin"
+                disabled={submitting}
+                onClick={() => handleSandboxSwitch('admin')}
+                className="px-4 py-2.5 rounded-xl bg-[#FFD966] hover:bg-[#f5cb4d] text-[#252832] text-[13px] font-bold transition-colors shadow-2xs"
+              >
+                {lang === 'mr'
+                  ? 'प्रशासक कक्ष डेमो (Admin Console)'
+                  : 'Admin Console Demo'}
+              </button>
+              <button
+                type="button"
+                data-testid="top-sandbox-author"
+                disabled={submitting}
+                onClick={() => handleSandboxSwitch('author')}
+                className="px-3.5 py-2.5 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/20 text-[12.5px] font-semibold transition-colors"
+              >
+                {lang === 'mr' ? 'लेखक दालन डेमो' : 'Author Studio Demo'}
+              </button>
+              <button
+                type="button"
+                data-testid="top-sandbox-reader"
+                disabled={submitting}
+                onClick={() => handleSandboxSwitch('reader')}
+                className="px-3.5 py-2.5 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/20 text-[12.5px] font-semibold transition-colors"
+              >
+                {lang === 'mr' ? 'वाचक खाते डेमो' : 'Reader Account Demo'}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              data-testid="top-sandbox-admin"
-              disabled={submitting}
-              onClick={() => handleSandboxSwitch('admin')}
-              className="px-4 py-2.5 rounded-xl bg-[#FFD966] hover:bg-[#f5cb4d] text-[#252832] text-[13px] font-bold transition-colors shadow-2xs"
-            >
-              {lang === 'mr'
-                ? 'प्रशासक कक्ष डेमो (Admin Console)'
-                : 'Admin Console Demo'}
-            </button>
-            <button
-              type="button"
-              data-testid="top-sandbox-author"
-              disabled={submitting}
-              onClick={() => handleSandboxSwitch('author')}
-              className="px-3.5 py-2.5 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/20 text-[12.5px] font-semibold transition-colors"
-            >
-              {lang === 'mr' ? 'लेखक दालन डेमो' : 'Author Studio Demo'}
-            </button>
-            <button
-              type="button"
-              data-testid="top-sandbox-reader"
-              disabled={submitting}
-              onClick={() => handleSandboxSwitch('reader')}
-              className="px-3.5 py-2.5 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/20 text-[12.5px] font-semibold transition-colors"
-            >
-              {lang === 'mr' ? 'वाचक खाते डेमो' : 'Reader Account Demo'}
-            </button>
-          </div>
-        </div>
+        )}
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Editorial Identity & Entry-Point Selector */}
@@ -1000,42 +1003,44 @@ export const AuthPageView: React.FC<{
           </div>
 
           {/* Interactive Preview Sandbox Quick-Switch (Development Only) */}
-          <div className="pt-4 border-t border-white/15 space-y-2.5">
-            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#FFD966]">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>
-                {lang === 'mr'
-                  ? 'झटपट डेमो भूमिका चाचणी (Preview Sandbox):'
-                  : 'Instant Role Preview (Dev Sandbox):'}
-              </span>
+          {showDevSandboxDemo && (
+            <div className="pt-4 border-t border-white/15 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#FFD966]">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {lang === 'mr'
+                    ? 'झटपट डेमो भूमिका चाचणी (Preview Sandbox):'
+                    : 'Instant Role Preview (Dev Sandbox):'}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  data-testid="sandbox-login-reader"
+                  onClick={() => handleSandboxSwitch('reader')}
+                  className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
+                >
+                  {lang === 'mr' ? 'वाचक डेमो' : 'Reader Demo'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="sandbox-login-author"
+                  onClick={() => handleSandboxSwitch('author')}
+                  className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
+                >
+                  {lang === 'mr' ? 'लेखक डेमो' : 'Author Demo'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="sandbox-login-admin"
+                  onClick={() => handleSandboxSwitch('admin')}
+                  className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
+                >
+                  {lang === 'mr' ? 'अॅडमिन डेमो' : 'Admin Demo'}
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <button
-                type="button"
-                data-testid="sandbox-login-reader"
-                onClick={() => handleSandboxSwitch('reader')}
-                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
-              >
-                {lang === 'mr' ? 'वाचक डेमो' : 'Reader Demo'}
-              </button>
-              <button
-                type="button"
-                data-testid="sandbox-login-author"
-                onClick={() => handleSandboxSwitch('author')}
-                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
-              >
-                {lang === 'mr' ? 'लेखक डेमो' : 'Author Demo'}
-              </button>
-              <button
-                type="button"
-                data-testid="sandbox-login-admin"
-                onClick={() => handleSandboxSwitch('admin')}
-                className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
-              >
-                {lang === 'mr' ? 'अॅडमिन डेमो' : 'Admin Demo'}
-              </button>
-            </div>
-          </div>
+          )}
         </div>
 
         {/* Right Form Card */}

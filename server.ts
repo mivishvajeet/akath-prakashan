@@ -101,6 +101,14 @@ import {
   initDatabasePersistence,
   persistDatabaseState,
   persistDatabaseStateAsync,
+  persistAuthCollectionsAsync,
+  getPhoneOtpChallengeFromFirestoreAsync,
+  savePhoneOtpChallengeToFirestoreAsync,
+  deletePhoneOtpChallengeFromFirestoreAsync,
+  checkDistributedRateLimitAsync,
+  isLoginThrottledDistributedAsync,
+  recordLoginFailureDistributedAsync,
+  clearLoginFailuresDistributedAsync,
   getDatabaseStatusSummary,
   getDatabaseStatusSummaryAsync,
   getServerFirestoreLayer,
@@ -144,10 +152,15 @@ import {
   notificationsOutboxStore,
   dispatchBilingualNotifications,
   retryNotificationById,
+  sendTransactionalAuthEmail,
 } from './src/server/notificationService';
 
 const app = express();
 app.disable('x-powered-by');
+// Vercel terminates TLS and forwards the client IP via X-Forwarded-For.
+if (process.env.VERCEL) {
+  app.set('trust proxy', 1);
+}
 
 // A Vercel function instance can be reused across requests. Hydrate the shared
 // in-memory stores once per successful boot, retry if an earlier attempt failed,
@@ -394,7 +407,12 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
           .json({ error: 'Server database is not configured for persistent writes.' });
       }
 
-      void persistDatabaseStateAsync()
+      const persistFn =
+        req.path.startsWith('/api/auth/') && !res.locals.persistFullSnapshot
+          ? persistAuthCollectionsAsync
+          : persistDatabaseStateAsync;
+
+      void persistFn()
         .then(() => originalSend(body as never))
         .catch((error) => {
           console.error('[Akath] Firestore write failed:', error);
@@ -494,6 +512,60 @@ function recordLoginFailure(key: string): boolean {
 
 function clearLoginFailures(key: string): void {
   loginThrottleStore.delete(key);
+}
+
+async function checkAuthRateLimitShared(
+  ip: string,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<boolean> {
+  try {
+    const distributed = await checkDistributedRateLimitAsync(
+      ip,
+      bucket,
+      maxRequests,
+      windowMs
+    );
+    if (distributed !== null) return distributed;
+  } catch (err) {
+    console.error('[Akath] Distributed rate limit fallback to memory:', err);
+  }
+  return checkRateLimit(ip, bucket, maxRequests, windowMs);
+}
+
+async function isLoginThrottledShared(key: string): Promise<boolean> {
+  if (isLoginThrottled(key)) return true;
+  try {
+    const distributed = await isLoginThrottledDistributedAsync(
+      key,
+      LOGIN_WINDOW_MS
+    );
+    if (distributed !== null) return distributed;
+  } catch (err) {
+    console.error('[Akath] Distributed login throttle check failed:', err);
+  }
+  return false;
+}
+
+async function recordLoginFailureShared(key: string): Promise<boolean> {
+  const localLocked = recordLoginFailure(key);
+  try {
+    const distributedLocked = await recordLoginFailureDistributedAsync(
+      key,
+      LOGIN_MAX_FAILURES,
+      LOGIN_WINDOW_MS
+    );
+    if (distributedLocked !== null) return distributedLocked || localLocked;
+  } catch (err) {
+    console.error('[Akath] Distributed login failure record failed:', err);
+  }
+  return localLocked;
+}
+
+async function clearLoginFailuresShared(key: string): Promise<void> {
+  clearLoginFailures(key);
+  await clearLoginFailuresDistributedAsync(key).catch(() => {});
 }
 
 // ============================================================================
@@ -710,6 +782,13 @@ function parseCookies(cookieHeader?: string): Record<string, string> {
   return result;
 }
 
+function shouldUseCrossSiteCookie(req: Request): boolean {
+  if (process.env.ALLOW_CROSS_SITE_COOKIES === 'true') return true;
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+  const origin = String(req.headers.origin || '').toLowerCase();
+  return host.endsWith('.run.app') || origin.endsWith('.run.app');
+}
+
 function setSessionCookie(
   req: Request,
   res: Response,
@@ -721,7 +800,9 @@ function setSessionCookie(
     req.headers['x-forwarded-proto'] === 'https' ||
     process.env.NODE_ENV === 'production';
   const sameSiteAndSecure = isHttps
-    ? 'SameSite=None; Secure'
+    ? shouldUseCrossSiteCookie(req)
+      ? 'SameSite=None; Secure'
+      : 'SameSite=Lax; Secure'
     : 'SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
@@ -731,10 +812,19 @@ function setSessionCookie(
   );
 }
 
-function clearSessionCookie(res: Response) {
+function clearSessionCookie(res: Response, req?: Request) {
+  const isHttps =
+    Boolean(req?.secure) ||
+    req?.headers['x-forwarded-proto'] === 'https' ||
+    process.env.NODE_ENV === 'production';
+  const sameSiteAndSecure = isHttps
+    ? req && shouldUseCrossSiteCookie(req)
+      ? 'SameSite=None; Secure'
+      : 'SameSite=Lax; Secure'
+    : 'SameSite=Lax';
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`
+    `${SESSION_COOKIE_NAME}=; HttpOnly; Path=/; ${sameSiteAndSecure}; Max-Age=0`
   );
 }
 
@@ -792,14 +882,14 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   const tokenHash = hashOpaqueToken(rawToken);
   const session = sessionsStore.find((s) => s.tokenHash === tokenHash);
   if (!session || session.revokedAt) {
-    if (cookieToken && !bearerToken) clearSessionCookie(res);
+    if (cookieToken && !bearerToken) clearSessionCookie(res, req);
     next();
     return;
   }
 
   if (new Date(session.expiresAt).getTime() <= Date.now()) {
     session.revokedAt = new Date().toISOString();
-    if (cookieToken && !bearerToken) clearSessionCookie(res);
+    if (cookieToken && !bearerToken) clearSessionCookie(res, req);
     next();
     return;
   }
@@ -807,7 +897,7 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   const user = usersStore.find((u) => u.id === session.userId);
   if (!user || user.accountStatus !== 'active') {
     session.revokedAt = new Date().toISOString();
-    if (cookieToken && !bearerToken) clearSessionCookie(res);
+    if (cookieToken && !bearerToken) clearSessionCookie(res, req);
     next();
     return;
   }
@@ -1076,11 +1166,11 @@ app.get('/api/auth/me', (req: AuthenticatedRequest, res: Response) => {
   });
 });
 
-app.post('/api/auth/register', (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/auth/register', async (req: AuthenticatedRequest, res: Response) => {
   const ip = req.ip || '127.0.0.1';
   const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
 
-  if (!checkRateLimit(ip, 'auth_register', 15, 60_000)) {
+  if (!(await checkAuthRateLimitShared(ip, 'auth_register', 15, 60_000))) {
     res.status(429).json({
       error:
         lang === 'mr'
@@ -1247,6 +1337,14 @@ app.post('/api/auth/register', (req: AuthenticatedRequest, res: Response) => {
     sentAt: nowIso,
   });
 
+  // Await verification email send so serverless runtimes don't freeze it mid-flight
+  await sendTransactionalAuthEmail({
+    to: newUser.email,
+    purpose: 'email_verification',
+    token: rawVerifyToken,
+    name: newUser.name,
+  }).catch(() => {});
+
   const { rawToken: sessionToken, csrfToken } = createSessionForUser(
     newUser,
     req,
@@ -1367,7 +1465,7 @@ app.post('/api/auth/verify-email', (req: AuthenticatedRequest, res: Response) =>
 app.post(
   '/api/auth/resend-verification',
   requireAuth,
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     const user = req.authUser!;
     if (user.emailVerified) {
       res.status(400).json({ error: 'Email is already verified.' });
@@ -1397,15 +1495,23 @@ app.post(
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
     });
 
+    const emailDispatch = await sendTransactionalAuthEmail({
+      to: user.email,
+      purpose: 'email_verification',
+      token: rawVerifyToken,
+      name: user.name,
+    }).catch(() => ({ delivered: false, channel: 'outbox' as const }));
+
     res.json({
       ok: true,
+      emailDelivered: emailDispatch.delivered,
       verificationTokenPreview:
         process.env.NODE_ENV !== 'production' ? rawVerifyToken : undefined,
     });
   }
 );
 
-app.post('/api/auth/login', (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/auth/login', async (req: AuthenticatedRequest, res: Response) => {
   const ip = req.ip || '127.0.0.1';
   const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
   const rawEmail =
@@ -1413,7 +1519,11 @@ app.post('/api/auth/login', (req: AuthenticatedRequest, res: Response) => {
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
 
   const throttleKey = `${ip}:${rawEmail || 'unknown'}`;
-  if (isLoginThrottled(throttleKey) || isLoginThrottled(`email:${rawEmail}`)) {
+  const [ipEmailLocked, emailLocked] = await Promise.all([
+    isLoginThrottledShared(throttleKey),
+    rawEmail ? isLoginThrottledShared(`email:${rawEmail}`) : Promise.resolve(false),
+  ]);
+  if (ipEmailLocked || emailLocked) {
     recordSecurityAudit({
       actorUserId: null,
       actorEmail: rawEmail,
@@ -1451,8 +1561,10 @@ app.post('/api/auth/login', (req: AuthenticatedRequest, res: Response) => {
       : 'Invalid email or password.';
 
   if (!user || !verifyPassword(password, user.passwordHash)) {
-    recordLoginFailure(throttleKey);
-    if (rawEmail) recordLoginFailure(`email:${rawEmail}`);
+    await Promise.all([
+      recordLoginFailureShared(throttleKey),
+      rawEmail ? recordLoginFailureShared(`email:${rawEmail}`) : Promise.resolve(false),
+    ]);
     recordSecurityAudit({
       actorUserId: user ? user.id : null,
       actorEmail: rawEmail,
@@ -1494,8 +1606,10 @@ app.post('/api/auth/login', (req: AuthenticatedRequest, res: Response) => {
     return;
   }
 
-  clearLoginFailures(throttleKey);
-  clearLoginFailures(`email:${rawEmail}`);
+  await Promise.all([
+    clearLoginFailuresShared(throttleKey),
+    rawEmail ? clearLoginFailuresShared(`email:${rawEmail}`) : Promise.resolve(),
+  ]);
 
   // Merge guest cart items if provided
   const guestCart: CartItemInput[] = Array.isArray(req.body?.guestCart)
@@ -1560,14 +1674,14 @@ app.post('/api/auth/logout', (req: AuthenticatedRequest, res: Response) => {
       details: 'Session revoked and cookie cleared on logout.',
     });
   }
-  clearSessionCookie(res);
+  clearSessionCookie(res, req);
   res.json({ ok: true });
 });
 
-app.post('/api/auth/forgot-password', (req: Request, res: Response) => {
+app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
   const ip = req.ip || '127.0.0.1';
   const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
-  if (!checkRateLimit(ip, 'forgot_password', 8, 15 * 60_000)) {
+  if (!(await checkAuthRateLimitShared(ip, 'forgot_password', 8, 15 * 60_000))) {
     res.status(429).json({
       error:
         lang === 'mr'
@@ -1625,6 +1739,13 @@ app.post('/api/auth/forgot-password', (req: Request, res: Response) => {
       rawToken: rawReset,
       sentAt: nowIso,
     });
+
+    await sendTransactionalAuthEmail({
+      to: user.email,
+      purpose: 'password_reset',
+      token: rawReset,
+      name: user.name,
+    }).catch(() => {});
 
     recordSecurityAudit({
       actorUserId: user.id,
@@ -1933,7 +2054,7 @@ app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) =>
   const ip = req.ip || '127.0.0.1';
   const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
 
-  if (!checkRateLimit(ip, 'auth_google', 25, 60_000)) {
+  if (!(await checkAuthRateLimitShared(ip, 'auth_google', 25, 60_000))) {
     res.status(429).json({
       error:
         lang === 'mr'
@@ -2068,6 +2189,9 @@ app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) =>
       linkedGuestOrders += 1;
     }
   }
+  if (linkedGuestOrders > 0) {
+    res.locals.persistFullSnapshot = true;
+  }
 
   res.json({
     user: toPublicUserProfile(user),
@@ -2127,7 +2251,7 @@ function linkGuestOrdersForUser(user: InternalUserRecord): number {
 
 app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Response) => {
   const ip = req.ip || '127.0.0.1';
-  if (!checkRateLimit(ip, 'auth_otp_request', 12, 60_000)) {
+  if (!(await checkAuthRateLimitShared(ip, 'auth_otp_request', 12, 60_000))) {
     res.status(429).json({
       error: 'Too many OTP requests from this network. Please wait a minute.',
       code: 'OTP_RATE_LIMITED',
@@ -2146,7 +2270,9 @@ app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Respons
 
   const { phone, lang } = parsed.data;
   const now = Date.now();
-  const existing = phoneOtpStore.get(phone);
+  const existing =
+    (await getPhoneOtpChallengeFromFirestoreAsync(phone).catch(() => null)) ||
+    phoneOtpStore.get(phone);
 
   if (existing) {
     const cooldownRemainingMs = existing.lastSentAt + OTP_RESEND_COOLDOWN_MS - now;
@@ -2183,7 +2309,7 @@ app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Respons
       ? existing.hourlyResetAt
       : now + 60 * 60 * 1000;
 
-  phoneOtpStore.set(phone, {
+  const challenge: PhoneOtpChallengeRecord = {
     phone,
     otpHash,
     salt,
@@ -2192,6 +2318,10 @@ app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Respons
     attempts: 0,
     hourlyCount,
     hourlyResetAt,
+  };
+  phoneOtpStore.set(phone, challenge);
+  await savePhoneOtpChallengeToFirestoreAsync(challenge).catch((err) => {
+    console.error('[Akath] Failed to persist OTP challenge in Firestore:', err);
   });
 
   // Dispatch OTP via WhatsApp Cloud API if configured (non-blocking)
@@ -2243,9 +2373,9 @@ app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Respons
   });
 });
 
-app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response) => {
   const ip = req.ip || '127.0.0.1';
-  if (!checkRateLimit(ip, 'auth_otp_verify', 20, 60_000)) {
+  if (!(await checkAuthRateLimitShared(ip, 'auth_otp_verify', 20, 60_000))) {
     res.status(429).json({
       error: 'Too many OTP verification attempts. Please wait a minute.',
       code: 'OTP_VERIFY_RATE_LIMITED',
@@ -2263,7 +2393,9 @@ app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
   }
 
   const { phone, otp, name, email, guestCart = [] } = parsed.data;
-  const challenge = phoneOtpStore.get(phone);
+  const challenge =
+    (await getPhoneOtpChallengeFromFirestoreAsync(phone).catch(() => null)) ||
+    phoneOtpStore.get(phone);
   if (!challenge) {
     res.status(400).json({
       error: 'No active OTP found for this mobile number. Please request a new OTP.',
@@ -2274,6 +2406,7 @@ app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
 
   if (Date.now() > challenge.expiresAt) {
     phoneOtpStore.delete(phone);
+    await deletePhoneOtpChallengeFromFirestoreAsync(phone).catch(() => {});
     res.status(400).json({
       error: 'OTP has expired. Please request a fresh code.',
       code: 'OTP_EXPIRED',
@@ -2283,6 +2416,7 @@ app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
 
   if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
     phoneOtpStore.delete(phone);
+    await deletePhoneOtpChallengeFromFirestoreAsync(phone).catch(() => {});
     res.status(429).json({
       error: 'Maximum OTP verification attempts exceeded. Please request a new OTP.',
       code: 'OTP_MAX_ATTEMPTS',
@@ -2291,12 +2425,14 @@ app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
   }
 
   challenge.attempts += 1;
+  phoneOtpStore.set(phone, challenge);
   const computed = Buffer.from(hashOtpCode(otp, challenge.salt), 'hex');
   const expected = Buffer.from(challenge.otpHash, 'hex');
   const isValid =
     computed.length === expected.length && crypto.timingSafeEqual(computed, expected);
 
   if (!isValid) {
+    await savePhoneOtpChallengeToFirestoreAsync(challenge).catch(() => {});
     recordSecurityAudit({
       actorUserId: null,
       actorRole: 'guest',
@@ -2315,6 +2451,7 @@ app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
   }
 
   phoneOtpStore.delete(phone);
+  await deletePhoneOtpChallengeFromFirestoreAsync(phone).catch(() => {});
   const nowIso = new Date().toISOString();
   let user = usersStore.find(
     (u) => (u.phone || '').replace(/\D/g, '').slice(-10) === phone
@@ -2367,6 +2504,9 @@ app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
   }
 
   const linkedGuestOrders = linkGuestOrdersForUser(user);
+  if (linkedGuestOrders > 0) {
+    res.locals.persistFullSnapshot = true;
+  }
   const { rawToken: sessionToken, csrfToken } = createSessionForUser(user, req, res);
   persistDatabaseState();
 
@@ -2396,7 +2536,7 @@ app.post('/api/auth/otp/verify', (req: AuthenticatedRequest, res: Response) => {
 
 app.post('/api/auth/phone-firebase', async (req: AuthenticatedRequest, res: Response) => {
   const ip = req.ip || '127.0.0.1';
-  if (!checkRateLimit(ip, 'auth_phone_firebase', 20, 60_000)) {
+  if (!(await checkAuthRateLimitShared(ip, 'auth_phone_firebase', 20, 60_000))) {
     res.status(429).json({ error: 'Too many authentication attempts.' });
     return;
   }
@@ -2468,6 +2608,9 @@ app.post('/api/auth/phone-firebase', async (req: AuthenticatedRequest, res: Resp
   }
 
   const linkedGuestOrders = linkGuestOrdersForUser(user);
+  if (linkedGuestOrders > 0) {
+    res.locals.persistFullSnapshot = true;
+  }
   const { rawToken: sessionToken, csrfToken } = createSessionForUser(user, req, res);
   persistDatabaseState();
 
@@ -2487,6 +2630,7 @@ app.post(
   '/api/auth/cloud-sync',
   requireAuth,
   (req: AuthenticatedRequest, res: Response) => {
+    res.locals.persistFullSnapshot = true;
     const user = req.authUser!;
     const syncStats = mergeCloudBundleIntoServer(user, {
       profile: req.body?.profile || null,
@@ -3427,7 +3571,7 @@ app.post(
 
     // Invalidate all sessions while preserving order & audit history
     invalidateUserSessions(user.id);
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
 
     recordSecurityAudit({
       actorUserId: user.id,

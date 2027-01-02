@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { initializeApp as initializeAdminApp, getApps as getAdminApps, getApp as getAdminApp } from 'firebase-admin/app';
@@ -468,6 +469,237 @@ export async function persistDatabaseStateAsync(): Promise<PersistentDatabaseSna
     await syncSnapshotToFirestoreAsync(snapshot, true);
   }
   return snapshot;
+}
+
+/**
+ * Targeted write for auth mutations (/api/auth/*) so login/logout/signup only
+ * touch auth collections instead of rewriting all 26 storefront collections.
+ */
+export async function persistAuthCollectionsAsync(): Promise<void> {
+  const db = getAdminFirestore();
+  if (!db) {
+    throw new Error('Server-side Firestore is not configured.');
+  }
+
+  const ops: Array<{ col: string; id: string; data: Record<string, unknown> }> = [];
+  const authGroups: Array<{ name: string; items: Array<{ id: string }> }> = [
+    { name: 'users', items: usersStore },
+    { name: 'auth_sessions', items: sessionsStore.slice(0, 500) },
+    { name: 'auth_tokens', items: tokensStore.slice(0, 500) },
+    { name: 'security_audit_logs', items: securityAuditStore.slice(0, 100) },
+  ];
+
+  for (const group of authGroups) {
+    for (const item of group.items) {
+      if (item && typeof item.id === 'string' && item.id.trim()) {
+        ops.push({
+          col: group.name,
+          id: item.id.trim(),
+          data: stripUndefinedDeep(item as unknown as Record<string, unknown>),
+        });
+      }
+    }
+  }
+
+  const run = firestoreSyncChain.then(
+    () => commitOpsToFirestoreAsync(db, ops),
+    () => commitOpsToFirestoreAsync(db, ops)
+  );
+  firestoreSyncChain = run.catch(() => {});
+  await run;
+}
+
+export interface PersistedPhoneOtpChallenge {
+  phone: string;
+  otpHash: string;
+  salt: string;
+  expiresAt: number;
+  lastSentAt: number;
+  attempts: number;
+  hourlyCount: number;
+  hourlyResetAt: number;
+}
+
+export async function getPhoneOtpChallengeFromFirestoreAsync(
+  phone: string
+): Promise<PersistedPhoneOtpChallenge | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+  const snap = await db.collection('phone_otp_challenges').doc(phone).get();
+  if (!snap.exists) return null;
+  return snap.data() as PersistedPhoneOtpChallenge;
+}
+
+export async function savePhoneOtpChallengeToFirestoreAsync(
+  challenge: PersistedPhoneOtpChallenge
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  await db
+    .collection('phone_otp_challenges')
+    .doc(challenge.phone)
+    .set(stripUndefinedDeep(challenge as unknown as Record<string, unknown>));
+  return true;
+}
+
+export async function deletePhoneOtpChallengeFromFirestoreAsync(
+  phone: string
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  await db.collection('phone_otp_challenges').doc(phone).delete();
+  return true;
+}
+
+function hashRateLimitDocId(scope: string, key: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${scope}:${key}`)
+    .digest('hex')
+    .slice(0, 48);
+}
+
+/**
+ * Atomic Firestore-backed rate limiter for serverless auth endpoints.
+ * Document IDs are SHA-256 hashes so no raw IP addresses or emails appear in keys.
+ * Returns null when Admin Firestore is unavailable so callers fall back to memory.
+ */
+export async function checkDistributedRateLimitAsync(
+  ip: string,
+  bucket: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<boolean | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+
+  const docRef = db
+    .collection('auth_rate_limits')
+    .doc(hashRateLimitDocId('rl', `${bucket}:${ip}`));
+  const now = Date.now();
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    const data = snap.exists
+      ? (snap.data() as { count?: number; resetAt?: number })
+      : null;
+
+    if (!data || !data.resetAt || now > data.resetAt) {
+      tx.set(docRef, {
+        scope: 'rate_limit',
+        bucket,
+        count: 1,
+        resetAt: now + windowMs,
+        expiresAt: now + windowMs + 60_000,
+      });
+      return true;
+    }
+
+    const currentCount = Number(data.count || 0);
+    if (currentCount >= maxRequests) {
+      return false;
+    }
+
+    tx.update(docRef, { count: currentCount + 1 });
+    return true;
+  });
+}
+
+export async function isLoginThrottledDistributedAsync(
+  key: string,
+  windowMs: number
+): Promise<boolean | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+
+  const docRef = db
+    .collection('auth_rate_limits')
+    .doc(hashRateLimitDocId('login', key));
+  const snap = await docRef.get();
+  if (!snap.exists) return false;
+
+  const data = snap.data() as {
+    lockedUntil?: number;
+    firstFailureAt?: number;
+  };
+  const now = Date.now();
+  if (data.lockedUntil && data.lockedUntil > now) return true;
+  if (data.firstFailureAt && now - data.firstFailureAt > windowMs) {
+    await docRef.delete().catch(() => {});
+    return false;
+  }
+  return false;
+}
+
+export async function recordLoginFailureDistributedAsync(
+  key: string,
+  maxFailures: number,
+  windowMs: number
+): Promise<boolean | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+
+  const docRef = db
+    .collection('auth_rate_limits')
+    .doc(hashRateLimitDocId('login', key));
+  const now = Date.now();
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    const data = snap.exists
+      ? (snap.data() as {
+          failures?: number;
+          firstFailureAt?: number;
+          lockedUntil?: number;
+        })
+      : null;
+
+    if (!data || !data.firstFailureAt || now - data.firstFailureAt > windowMs) {
+      tx.set(docRef, {
+        scope: 'login_throttle',
+        failures: 1,
+        firstFailureAt: now,
+        lockedUntil: 0,
+        expiresAt: now + windowMs + 60_000,
+      });
+      return false;
+    }
+
+    const failures = Number(data.failures || 0) + 1;
+    const lockedUntil = failures >= maxFailures ? now + windowMs : 0;
+    tx.update(docRef, {
+      failures,
+      lockedUntil,
+      expiresAt: (lockedUntil || data.firstFailureAt + windowMs) + 60_000,
+    });
+    return lockedUntil > 0;
+  });
+}
+
+export async function clearLoginFailuresDistributedAsync(
+  key: string
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  await db
+    .collection('auth_rate_limits')
+    .doc(hashRateLimitDocId('login', key))
+    .delete();
+  return true;
+}
+
+async function commitOpsToFirestoreAsync(
+  db: NonNullable<ReturnType<typeof getAdminFirestore>>,
+  ops: Array<{ col: string; id: string; data: Record<string, unknown> }>
+): Promise<void> {
+  const CHUNK = 400;
+  for (let i = 0; i < ops.length; i += CHUNK) {
+    const batch = db.batch();
+    for (const op of ops.slice(i, i + CHUNK)) {
+      batch.set(db.collection(op.col).doc(op.id), op.data, { merge: true });
+    }
+    await batch.commit();
+  }
 }
 
 export interface ServerFirestoreLayer {
