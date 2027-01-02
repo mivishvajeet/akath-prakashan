@@ -21,6 +21,9 @@ function resolvePaymentWebhookSecret(): string {
     return fromEnv;
   }
   if (process.env.NODE_ENV === 'production') {
+    console.error(
+      '[Akath Security] PAYMENT_WEBHOOK_SECRET is not configured in production. Generating ephemeral key so webhooks fail closed.'
+    );
     return crypto.randomBytes(32).toString('hex');
   }
   return 'whsec_akath_dev_hmac_secret_2026';
@@ -140,16 +143,30 @@ export function verifyPaymentWebhookSignatureWithDetails(
   }
 
   if (options.enforceReplayProtection !== false) {
-    const replayKey = options.eventId
-      ? `evt:${options.eventId}`
-      : `sig:${cleanSig.toLowerCase()}`;
+    // Key replay detection on the HMAC-verified payload digest + signature rather
+    // than trusting a mutable unsigned x-webhook-event-id header alone.
+    const bodyHash = crypto
+      .createHash('sha256')
+      .update(`${timestampStr || ''}.${rawPayload}`, 'utf8')
+      .digest('hex');
+    const replayKey = `body:${bodyHash}`;
     const existingTs = processedWebhookCache.get(replayKey);
     const now = Date.now();
     const maxReplayAge = toleranceMs * 12;
     if (existingTs && now - existingTs < maxReplayAge) {
       return { valid: false, reason: 'replayed_event' };
     }
-    pruneWebhookReplayCache(now, maxReplayAge);
+    if (options.eventId) {
+      const evtKey = `evt:${options.eventId}:${bodyHash.slice(0, 16)}`;
+      const existingEvtTs = processedWebhookCache.get(evtKey);
+      if (existingEvtTs && now - existingEvtTs < maxReplayAge) {
+        return { valid: false, reason: 'replayed_event' };
+      }
+      pruneWebhookReplayCache(now, maxReplayAge);
+      processedWebhookCache.set(evtKey, now);
+    } else {
+      pruneWebhookReplayCache(now, maxReplayAge);
+    }
     processedWebhookCache.set(replayKey, now);
   }
 
@@ -648,7 +665,7 @@ export function saveCmsBackupSnapshot(params: {
         null,
         2
       ),
-      'utf-8'
+      { encoding: 'utf-8', mode: 0o600 }
     );
   } catch {
     // Ignore read-only filesystem errors in ephemeral containers

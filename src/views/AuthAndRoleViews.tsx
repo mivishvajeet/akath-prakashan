@@ -44,7 +44,6 @@ import {
   Trash2,
   LogOut,
   KeyRound,
-  Sparkles,
   Upload,
 } from 'lucide-react';
 
@@ -66,17 +65,12 @@ export const AccessDeniedView: React.FC<{
   reasonMessage?: string;
   intendedPath: string;
   onNavigate: (path: string) => void;
-  onQuickPersonaSwitch?: (
-    persona: 'reader' | 'author' | 'admin',
-    targetPath?: string
-  ) => void;
 }> = ({
   user,
   requiredRoleLabel,
   reasonMessage,
   intendedPath,
   onNavigate,
-  onQuickPersonaSwitch,
 }) => {
   const { lang } = useLanguage();
 
@@ -116,46 +110,6 @@ export const AccessDeniedView: React.FC<{
           </span>
           <span className="font-mono text-[12px]">{intendedPath}</span>
         </div>
-
-        {onQuickPersonaSwitch && (
-          <div className="p-4 rounded-2xl bg-[#243B8A] text-[#FFFDF7] text-left space-y-3">
-            <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#FFD966]">
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>
-                {lang === 'mr'
-                  ? 'झटपट डेमो प्रवेश (Instant Sandbox Role Switch):'
-                  : 'Instant Demo Access (Preview Sandbox):'}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {intendedPath.startsWith('/admin') && (
-                <button
-                  type="button"
-                  data-testid="access-denied-launch-admin-demo"
-                  onClick={() => onQuickPersonaSwitch('admin', '/admin')}
-                  className="px-4 py-2.5 rounded-xl bg-[#FFD966] hover:bg-[#f5cb4d] text-[#252832] text-[13.5px] font-bold transition-colors"
-                >
-                  {lang === 'mr'
-                    ? 'प्रशासक नियंत्रण कक्ष डेमो उघडा (Open Admin Console Demo)'
-                    : 'Launch Admin Console Demo'}
-                </button>
-              )}
-              {intendedPath.startsWith('/author') && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onQuickPersonaSwitch('author', '/author/dashboard')
-                  }
-                  className="px-4 py-2.5 rounded-xl bg-[#FFD966] hover:bg-[#f5cb4d] text-[#252832] text-[13.5px] font-bold transition-colors"
-                >
-                  {lang === 'mr'
-                    ? 'लेखक दालन डेमो उघडा (Open Author Studio Demo)'
-                    : 'Launch Author Studio Demo'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
 
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
           {!user ? (
@@ -227,9 +181,9 @@ export const AuthPageView: React.FC<{
   const [mode, setMode] = useState<
     'login' | 'register' | 'forgot-password' | 'reset-password' | 'verify-email' | 'phone-otp'
   >(initialMode);
-  const [entryContext, setEntryContext] = useState<
-    'reader' | 'author' | 'admin'
-  >('reader');
+  const [entryContext, setEntryContext] = useState<'reader' | 'author'>(
+    'reader'
+  );
 
   // Indian +91 Phone OTP state
   const [otpPhoneInput, setOtpPhoneInput] = useState('');
@@ -252,18 +206,6 @@ export const AuthPageView: React.FC<{
   const [tokenInput, setTokenInput] = useState('');
   const [newResetPassword, setNewResetPassword] = useState('');
   const [devTokenNotice, setDevTokenNotice] = useState<string | null>(null);
-
-  const showDevSandboxDemo =
-    import.meta.env.DEV ||
-    (typeof window !== 'undefined' &&
-      (window.location.hostname === 'localhost' ||
-        window.location.hostname === '127.0.0.1' ||
-        window.location.hostname.endsWith('.run.app') ||
-        window.location.hostname.endsWith('.github.io') ||
-        Boolean(
-          (window as { __AKATH_STATIC_BUNDLE_ACTIVE__?: boolean })
-            .__AKATH_STATIC_BUNDLE_ACTIVE__
-        )));
 
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -514,7 +456,6 @@ export const AuthPageView: React.FC<{
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Test-Mode': 'true',
         },
         body: JSON.stringify({ email, lang }),
       });
@@ -596,40 +537,6 @@ export const AuthPageView: React.FC<{
       setSuccessMsg(data.message);
     } catch {
       setError('Network error while verifying email.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSandboxSwitch = async (persona: 'reader' | 'author' | 'admin') => {
-    setError(null);
-    setSubmitting(true);
-    try {
-      const res = await fetch('/api/auth/sandbox-persona', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ persona }),
-      });
-      const data = await parseJsonSafe(res);
-      if (res.ok && isValidAuthUserPayload(data)) {
-        setAuthSessionTokens(data.sessionToken || null, data.csrfToken || null);
-        onAuthSuccess({
-          user: data.user,
-          sessionToken: data.sessionToken || null,
-          csrfToken: data.csrfToken || null,
-          mergedCart: data.mergedCart,
-          redirectTo: data.redirectTo,
-        });
-      } else {
-        setError(
-          typeof data?.error === 'string'
-            ? data.error
-            : 'Could not switch preview persona.'
-        );
-      }
-    } catch {
-      setError('Network error while switching preview persona.');
     } finally {
       setSubmitting(false);
     }
@@ -868,61 +775,6 @@ export const AuthPageView: React.FC<{
         }}
       />
       <div className="relative z-10 max-w-[980px] mx-auto space-y-6">
-        {/* Top Instant Demo Role & Admin Console Banner (dev/preview only) */}
-        {showDevSandboxDemo && (
-          <div
-            data-testid="auth-page-demo-banner"
-            className="bg-[#243B8A] text-[#FFFDF7] rounded-2xl p-4 sm:p-5 border border-[#1B2D6B] flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm"
-          >
-            <div className="space-y-0.5">
-              <div className="inline-flex items-center gap-1.5 text-[12px] font-bold uppercase tracking-wider text-[#FFD966]">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>
-                  {lang === 'mr'
-                    ? 'झटपट डेमो प्रवेश (१-क्लिक सर्व्हर सत्र)'
-                    : '1-Click Live Role & Admin Console Demo'}
-                </span>
-              </div>
-              <p className="text-[13px] text-[#FFFDF7]/85">
-                {lang === 'mr'
-                  ? 'पासवर्ड न टाकता थेट प्रशासक कक्ष (Admin Console), लेखक पोर्टल किंवा वाचक खात्याची चाचणी करा:'
-                  : 'Test the live Admin Console, Author Studio, or Reader Account with 1 click:'}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                data-testid="top-sandbox-admin"
-                disabled={submitting}
-                onClick={() => handleSandboxSwitch('admin')}
-                className="px-4 py-2.5 rounded-xl bg-[#FFD966] hover:bg-[#f5cb4d] text-[#252832] text-[13px] font-bold transition-colors shadow-2xs"
-              >
-                {lang === 'mr'
-                  ? 'प्रशासक कक्ष डेमो (Admin Console)'
-                  : 'Admin Console Demo'}
-              </button>
-              <button
-                type="button"
-                data-testid="top-sandbox-author"
-                disabled={submitting}
-                onClick={() => handleSandboxSwitch('author')}
-                className="px-3.5 py-2.5 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/20 text-[12.5px] font-semibold transition-colors"
-              >
-                {lang === 'mr' ? 'लेखक दालन डेमो' : 'Author Studio Demo'}
-              </button>
-              <button
-                type="button"
-                data-testid="top-sandbox-reader"
-                disabled={submitting}
-                onClick={() => handleSandboxSwitch('reader')}
-                className="px-3.5 py-2.5 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/20 text-[12.5px] font-semibold transition-colors"
-              >
-                {lang === 'mr' ? 'वाचक खाते डेमो' : 'Reader Account Demo'}
-              </button>
-            </div>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left Editorial Identity & Entry-Point Selector */}
         <div className="lg:col-span-5 bg-[#243B8A] text-[#FFFDF7] rounded-3xl p-7 sm:p-8 space-y-6 shadow-[0_18px_42px_-18px_rgba(36,59,138,0.35)]">
@@ -959,24 +811,18 @@ export const AuthPageView: React.FC<{
                 ? 'प्रवेशद्वार निवडा (एकात्मिक सुरक्षा प्रणाली):'
                 : 'Select Entry Point (Unified Identity System):'}
             </p>
-            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+            <div className="grid grid-cols-2 gap-2">
               {(
                 [
                   { id: 'reader', mr: 'वाचक', en: 'Reader' },
                   { id: 'author', mr: 'लेखक', en: 'Author' },
-                  { id: 'admin', mr: 'प्रशासक', en: 'Admin' },
                 ] as const
               ).map((item) => (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setEntryContext(item.id);
-                    if (item.id === 'admin' && mode === 'register') {
-                      setMode('login');
-                    }
-                  }}
-                  className={`min-h-[42px] px-2 sm:px-3 py-2 rounded-xl text-[12px] sm:text-[13px] font-semibold border transition-colors cursor-pointer ${
+                  onClick={() => setEntryContext(item.id)}
+                  className={`min-h-[42px] px-3 py-2 rounded-xl text-[13px] font-semibold border transition-colors cursor-pointer ${
                     entryContext === item.id
                       ? 'bg-[#FFD966] text-[#252832] border-[#FFD966]'
                       : 'bg-[#1B2D6B] text-[#FFFDF7] border-white/15 hover:border-[#FFD966]/60'
@@ -994,53 +840,9 @@ export const AuthPageView: React.FC<{
               {entryContext === 'author' &&
                 (lang === 'mr'
                   ? 'लेखक प्रवाह: वाचक नोंदणी → लेखक अर्ज → संपादकीय मंजुरी → पुस्तक मसुदा पोर्टल.'
-                  : 'Author Lifecycle: Reader Account → Author Application → Admin Approval → Author Portal.')}
-              {entryContext === 'admin' &&
-                (lang === 'mr'
-                  ? 'प्रशासक कक्ष: सार्वजनिक नोंदणीमधून प्रशासक होता येत नाही. केवळ सर्व्हर-प्रमाणित खात्यांनाच प्रवेश मिळतो.'
-                  : 'Admin Console: Cannot be self-selected via public signup. Server-verified credentials required.')}
+                  : 'Author Lifecycle: Reader Account → Author Application → Editorial Approval → Author Portal.')}
             </p>
           </div>
-
-          {/* Interactive Preview Sandbox Quick-Switch (Development Only) */}
-          {showDevSandboxDemo && (
-            <div className="pt-4 border-t border-white/15 space-y-2.5">
-              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[#FFD966]">
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>
-                  {lang === 'mr'
-                    ? 'झटपट डेमो भूमिका चाचणी (Preview Sandbox):'
-                    : 'Instant Role Preview (Dev Sandbox):'}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <button
-                  type="button"
-                  data-testid="sandbox-login-reader"
-                  onClick={() => handleSandboxSwitch('reader')}
-                  className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
-                >
-                  {lang === 'mr' ? 'वाचक डेमो' : 'Reader Demo'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="sandbox-login-author"
-                  onClick={() => handleSandboxSwitch('author')}
-                  className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
-                >
-                  {lang === 'mr' ? 'लेखक डेमो' : 'Author Demo'}
-                </button>
-                <button
-                  type="button"
-                  data-testid="sandbox-login-admin"
-                  onClick={() => handleSandboxSwitch('admin')}
-                  className="min-h-[40px] px-2.5 py-2 rounded-xl bg-white/10 hover:bg-[#FFD966] hover:text-[#252832] text-[12px] font-semibold transition-colors cursor-pointer"
-                >
-                  {lang === 'mr' ? 'अॅडमिन डेमो' : 'Admin Demo'}
-                </button>
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Right Form Card */}
@@ -1053,61 +855,57 @@ export const AuthPageView: React.FC<{
                 setMode('login');
                 onNavigate('/login');
               }}
-              className={`px-4 py-2 rounded-xl text-[14px] font-semibold transition-colors ${
+              className={`px-3.5 py-2 rounded-xl text-[13.5px] font-semibold whitespace-nowrap transition-colors ${
                 mode === 'login'
                   ? 'bg-[#243B8A] text-[#FFFDF7]'
                   : 'bg-[#FFFDF7] text-[#252832] border border-[#E6DFCE]'
               }`}
             >
-              {lang === 'mr' ? 'लॉगिन (Sign In)' : 'Sign In'}
+              {lang === 'mr' ? 'लॉगिन' : 'Sign In'}
             </button>
 
-            {entryContext !== 'admin' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('register');
-                  onNavigate('/register');
-                }}
-                className={`px-4 py-2 rounded-xl text-[14px] font-semibold transition-colors ${
-                  mode === 'register'
-                    ? 'bg-[#243B8A] text-[#FFFDF7]'
-                    : 'bg-[#FFFDF7] text-[#252832] border border-[#E6DFCE]'
-                }`}
-              >
-                {entryContext === 'author'
-                  ? lang === 'mr'
-                    ? 'नवीन लेखक खाते नोंदणी'
-                    : 'Register & Apply as Author'
-                  : lang === 'mr'
-                  ? 'नवीन वाचक नोंदणी'
-                  : 'Create Reader Account'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setMode('register');
+                onNavigate('/register');
+              }}
+              className={`px-3.5 py-2 rounded-xl text-[13.5px] font-semibold whitespace-nowrap transition-colors ${
+                mode === 'register'
+                  ? 'bg-[#243B8A] text-[#FFFDF7]'
+                  : 'bg-[#FFFDF7] text-[#252832] border border-[#E6DFCE]'
+              }`}
+            >
+              {entryContext === 'author'
+                ? lang === 'mr'
+                  ? 'लेखक नोंदणी'
+                  : 'Author Sign Up'
+                : lang === 'mr'
+                ? 'नवीन खाते'
+                : 'Sign Up'}
+            </button>
 
-            {entryContext !== 'admin' && (
-              <button
-                type="button"
-                data-testid="auth-tab-phone-otp"
-                onClick={() => {
-                  setMode('phone-otp');
-                  setError(null);
-                  setSuccessMsg(null);
-                }}
-                className={`px-3.5 py-2 rounded-xl text-[13.5px] font-semibold transition-colors ${
-                  mode === 'phone-otp'
-                    ? 'bg-[#243B8A] text-[#FFFDF7]'
-                    : 'bg-[#FFFDF7] text-[#252832] border border-[#E6DFCE] hover:bg-[#FFD966]/20'
-                }`}
-              >
-                {lang === 'mr' ? '+91 मोबाईल OTP' : '+91 Phone OTP'}
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="auth-tab-phone-otp"
+              onClick={() => {
+                setMode('phone-otp');
+                setError(null);
+                setSuccessMsg(null);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-[13.5px] font-semibold whitespace-nowrap transition-colors ${
+                mode === 'phone-otp'
+                  ? 'bg-[#243B8A] text-[#FFFDF7]'
+                  : 'bg-[#FFFDF7] text-[#252832] border border-[#E6DFCE] hover:bg-[#FFD966]/20'
+              }`}
+            >
+              {lang === 'mr' ? '+91 OTP' : '+91 OTP'}
+            </button>
 
             <button
               type="button"
               onClick={() => setMode('forgot-password')}
-              className={`px-3 py-2 rounded-xl text-[13px] font-medium transition-colors ${
+              className={`px-3 py-2 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors ${
                 mode === 'forgot-password' || mode === 'reset-password'
                   ? 'bg-[#FFD966] text-[#252832] font-semibold'
                   : 'text-[#5A5F72] hover:text-[#243B8A]'
@@ -3282,7 +3080,7 @@ export const AuthorPortalView: React.FC<{
                           </span>
                           <input
                             type="file"
-                            accept=".jpg,.jpeg,.png,.webp,.svg"
+                            accept=".jpg,.jpeg,.png,.webp"
                             className="hidden"
                             onChange={(e) => {
                               const f = e.target.files?.[0];

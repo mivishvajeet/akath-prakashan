@@ -442,7 +442,10 @@ function writeLocalRecoverySnapshot(snapshot: PersistentDatabaseSnapshot): void 
     }
     // Atomic write-then-rename prevents partial/corrupted snapshot files on crash
     const tmpFile = `${DB_STORAGE_FILE}.${process.pid}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(snapshot, null, 2), 'utf-8');
+    fs.writeFileSync(tmpFile, JSON.stringify(snapshot, null, 2), {
+      encoding: 'utf-8',
+      mode: 0o600,
+    });
     fs.renameSync(tmpFile, DB_STORAGE_FILE);
   } catch {
     // Ignore read-only filesystem errors in ephemeral containers
@@ -548,6 +551,47 @@ export async function deletePhoneOtpChallengeFromFirestoreAsync(
   const db = getAdminFirestore();
   if (!db) return false;
   await db.collection('phone_otp_challenges').doc(phone).delete();
+  return true;
+}
+
+export async function consumePhoneOtpAttemptInFirestoreAsync(
+  phone: string,
+  maxAttempts: number
+): Promise<{
+  status: 'ok' | 'not_found' | 'expired' | 'max_attempts';
+  challenge?: PersistedPhoneOtpChallenge;
+}> {
+  const db = getAdminFirestore();
+  if (!db) return { status: 'not_found' };
+  const docRef = db.collection('phone_otp_challenges').doc(phone);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(docRef);
+    if (!snap.exists) return { status: 'not_found' };
+    const challenge = snap.data() as PersistedPhoneOtpChallenge;
+    if (Date.now() > challenge.expiresAt) {
+      tx.delete(docRef);
+      return { status: 'expired' };
+    }
+    if (challenge.attempts >= maxAttempts) {
+      tx.delete(docRef);
+      return { status: 'max_attempts' };
+    }
+    const updated: PersistedPhoneOtpChallenge = {
+      ...challenge,
+      attempts: challenge.attempts + 1,
+    };
+    tx.set(docRef, stripUndefinedDeep(updated as unknown as Record<string, unknown>));
+    return { status: 'ok', challenge: updated };
+  });
+}
+
+export async function deleteFirestoreDocumentAsync(
+  collectionName: 'addresses' | 'reviews',
+  docId: string
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  await db.collection(collectionName).doc(docId).delete();
   return true;
 }
 
@@ -857,6 +901,75 @@ export async function refreshAuthStoresFromFirestoreAsync(): Promise<boolean> {
 }
 
 /**
+ * Refreshes orders, books stock, and Cashfree payment records from Firestore so
+ * warm serverless instances observe orders/payments created on other instances.
+ */
+export async function refreshCommerceStoresFromFirestoreAsync(): Promise<boolean> {
+  const layer = getServerFirestoreLayer();
+  if (!layer) return false;
+
+  const [orders, books, paymentsSnap] = await Promise.all([
+    layer.repos.orders.listAll(),
+    layer.repos.books.listAll(),
+    layer.repos.db.collection('cashfree_payments').limit(1000).get(),
+  ]);
+
+  if (orders.length > 0 && linkedOrdersStoreRef) {
+    mergeById(linkedOrdersStoreRef, orders);
+  }
+  if (books.length > 0 && linkedBooksStoreRef) {
+    mergeById(linkedBooksStoreRef, books);
+  }
+  if (!paymentsSnap.empty) {
+    hydrateCashfreeDurableState({
+      payments: paymentsSnap.docs.map((d) => d.data() as CashfreeOrderPaymentRecord),
+    });
+  }
+  return true;
+}
+
+/**
+ * Atomically claims a Cashfree webhook event key in Firestore across serverless
+ * instances using create() (fails with ALREADY_EXISTS on duplicate replays).
+ * Returns null when Admin Firestore is unavailable (caller uses in-memory check).
+ */
+export async function claimCashfreeWebhookEventAsync(
+  eventKey: string,
+  ttlMs = 24 * 60 * 60 * 1000
+): Promise<boolean | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+
+  const safeId = hashRateLimitDocId('cf_webhook', eventKey);
+  const now = Date.now();
+  try {
+    await db.collection('webhook_replay_events').doc(safeId).create({
+      eventKey: safeId,
+      receivedAt: now,
+      expiresAt: now + ttlMs,
+    });
+    return true;
+  } catch (err) {
+    const code = (err as { code?: unknown })?.code;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code === 6 || code === 'already-exists' || /already exists/i.test(msg)) {
+      return false;
+    }
+    throw err;
+  }
+}
+
+export async function releaseCashfreeWebhookEventAsync(
+  eventKey: string
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  const safeId = hashRateLimitDocId('cf_webhook', eventKey);
+  await db.collection('webhook_replay_events').doc(safeId).delete();
+  return true;
+}
+
+/**
  * Hydrates in-memory stores from Firestore on server startup when Admin
  * Firestore credentials or FIRESTORE_EMULATOR_HOST are available.
  */
@@ -1080,6 +1193,8 @@ export interface VerifiedGoogleIdentity {
   name: string;
   emailVerified: boolean;
   phoneNumber?: string;
+  signInProvider?: string;
+  providerIds?: string[];
 }
 
 /**
@@ -1093,18 +1208,6 @@ function getIamFreeAdminAuth() {
     ? getAdminApp()
     : initializeAdminApp({ projectId: firebaseConfig.projectId });
   return getAdminAuth(adminApp);
-}
-
-function decodeJwtPayload(token: string): Record<string, unknown> | null {
-  try {
-    const parts = token.split('.');
-    if (parts.length !== 3) return null;
-    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const json = Buffer.from(base64, 'base64').toString('utf-8');
-    return JSON.parse(json) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
 }
 
 export async function verifyFirebaseGoogleIdentity(params: {
@@ -1126,6 +1229,13 @@ export async function verifyFirebaseGoogleIdentity(params: {
           typeof decoded.phone_number === 'string'
             ? decoded.phone_number.replace(/\D/g, '').slice(-10)
             : undefined;
+        const firebaseClaim = decoded.firebase as
+          | { sign_in_provider?: unknown }
+          | undefined;
+        const signInProvider =
+          typeof firebaseClaim?.sign_in_provider === 'string'
+            ? firebaseClaim.sign_in_provider
+            : undefined;
         const resolvedEmail = (
           decoded.email ||
           (phone10 ? `phone.${phone10}@users.akathpublication.in` : '')
@@ -1143,11 +1253,25 @@ export async function verifyFirebaseGoogleIdentity(params: {
             ).trim(),
             emailVerified: Boolean(decoded.email_verified),
             ...(phone10 ? { phoneNumber: phone10 } : {}),
+            ...(signInProvider ? { signInProvider } : {}),
           };
         }
       }
-    } catch {
-      // Fall through to Identity Toolkit lookup (or non-prod dev fallback)
+    } catch (err) {
+      const code = (err as { code?: unknown })?.code;
+      // Do NOT fall back to accounts:lookup on definitive token rejection errors.
+      // Only fall back on transient network/cert-fetch failures.
+      if (
+        typeof code === 'string' &&
+        (code === 'auth/argument-error' ||
+          code === 'auth/id-token-expired' ||
+          code === 'auth/id-token-revoked' ||
+          code === 'auth/invalid-id-token' ||
+          code === 'auth/user-disabled')
+      ) {
+        return null;
+      }
+      // Fall through to Identity Toolkit lookup on cert/network errors
     }
   }
 
@@ -1173,6 +1297,7 @@ export async function verifyFirebaseGoogleIdentity(params: {
             displayName?: string;
             emailVerified?: boolean;
             phoneNumber?: string;
+            providerUserInfo?: Array<{ providerId?: string }>;
           }>;
         };
         const firstUser = data.users?.[0];
@@ -1180,6 +1305,11 @@ export async function verifyFirebaseGoogleIdentity(params: {
           const phone10 = firstUser.phoneNumber
             ? firstUser.phoneNumber.replace(/\D/g, '').slice(-10)
             : undefined;
+          const providerIds = Array.isArray(firstUser.providerUserInfo)
+            ? firstUser.providerUserInfo
+                .map((p) => p.providerId)
+                .filter((p): p is string => typeof p === 'string' && p.length > 0)
+            : [];
           const resolvedEmail = (
             firstUser.email ||
             (phone10 ? `phone.${phone10}@users.akathpublication.in` : '')
@@ -1197,37 +1327,13 @@ export async function verifyFirebaseGoogleIdentity(params: {
               ).trim(),
               emailVerified: Boolean(firstUser.emailVerified),
               ...(phone10 ? { phoneNumber: phone10 } : {}),
+              ...(providerIds.length > 0 ? { providerIds } : {}),
             };
           }
         }
       }
     } catch {
-      // Production strictly fails closed; dev/test allows structural JWT fallback below
-    }
-  }
-
-  // 3. Non-production fallback ONLY: allow signed JWT audience match in dev/sandbox tests
-  //    Production MUST pass cryptographic verifyIdToken or Identity Toolkit verification above.
-  if (rawToken && process.env.NODE_ENV !== 'production') {
-    const claims = decodeJwtPayload(rawToken);
-    if (
-      claims &&
-      (claims.aud === firebaseConfig.projectId ||
-        claims.iss === `https://securetoken.google.com/${firebaseConfig.projectId}`) &&
-      typeof claims.email === 'string' &&
-      typeof claims.sub === 'string'
-    ) {
-      const exp = Number(claims.exp || 0);
-      if (!exp || exp * 1000 > Date.now() - 60_000) {
-        return {
-          uid: claims.sub,
-          email: claims.email.trim().toLowerCase(),
-          name: String(
-            claims.name || params.name || claims.email.split('@')[0]
-          ).trim(),
-          emailVerified: Boolean(claims.email_verified ?? params.emailVerified ?? true),
-        };
-      }
+      // Strictly fail closed when remote lookup is unavailable
     }
   }
 
@@ -1258,7 +1364,16 @@ export function mergeCloudBundleIntoServer(
       user.name = p.name.trim().slice(0, 120);
     }
     if (typeof p.phone === 'string' && /^[6-9][0-9]{9}$/.test(p.phone.trim())) {
-      user.phone = p.phone.trim();
+      const candidatePhone = p.phone.trim();
+      const conflict = usersStore.some(
+        (u) =>
+          u.id !== user.id &&
+          (u.phone || '').replace(/\D/g, '').slice(-10) === candidatePhone
+      );
+      if (!conflict && !user.phoneVerified && user.phone !== candidatePhone) {
+        user.phone = candidatePhone;
+        user.phoneVerified = false;
+      }
     }
     if (typeof p.city === 'string' && p.city.trim()) {
       user.city = p.city.trim().slice(0, 80);
@@ -1278,21 +1393,26 @@ export function mergeCloudBundleIntoServer(
   }
 
   if (Array.isArray(bundle.addresses)) {
-    for (const rawAddr of bundle.addresses) {
+    for (const rawAddr of bundle.addresses.slice(0, 50)) {
       if (!rawAddr || typeof rawAddr.id !== 'string') continue;
+      const cleanPhone = String(rawAddr.phone || '').replace(/\D/g, '').slice(-10);
+      const cleanPin = String(rawAddr.postalCode || '').trim();
+      if (!/^[6-9][0-9]{9}$/.test(cleanPhone) || !/^[1-9][0-9]{5}$/.test(cleanPin)) {
+        continue;
+      }
       const exists = addressesStore.some((a) => a.id === rawAddr.id);
-      if (!exists && typeof rawAddr.addressLine1 === 'string') {
+      if (!exists && typeof rawAddr.addressLine1 === 'string' && rawAddr.addressLine1.trim().length >= 3) {
         addressesStore.push({
           id: String(rawAddr.id).slice(0, 128),
           userId: user.id,
           label: String(rawAddr.label || 'Home').slice(0, 80),
           fullName: String(rawAddr.fullName || user.name).slice(0, 120),
-          phone: String(rawAddr.phone || user.phone || '9823011223').slice(0, 20),
+          phone: cleanPhone,
           addressLine1: String(rawAddr.addressLine1).slice(0, 240),
           city: String(rawAddr.city || 'Pune').slice(0, 80),
           district: String(rawAddr.district || rawAddr.city || 'Pune').slice(0, 80),
           state: String(rawAddr.state || 'Maharashtra').slice(0, 80),
-          postalCode: String(rawAddr.postalCode || '411001').slice(0, 6),
+          postalCode: cleanPin,
           isDefault: Boolean(rawAddr.isDefault),
           createdAt: String(rawAddr.createdAt || new Date().toISOString()),
           updatedAt: String(rawAddr.updatedAt || new Date().toISOString()),

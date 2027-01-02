@@ -139,11 +139,11 @@ export function canAuthorModifyBook(
     };
   }
   const status = book.publicationStatus || 'published';
-  if (status === 'published' || status === 'archived') {
+  if (status !== 'draft' && status !== 'revision_requested') {
     return {
       allowed: false,
       reason:
-        'Published or archived books cannot be directly edited without editorial moderation.',
+        'Only draft or revision-requested books can be directly edited by authors.',
     };
   }
   return { allowed: true };
@@ -198,14 +198,14 @@ export function sanitizeRedirectPath(
   if (typeof rawRedirect !== 'string') return fallback;
   const trimmed = rawRedirect.trim();
   if (!trimmed) return fallback;
-  // Must start with a single '/' and never '//' or '/\' or contain protocol schemes
+  // Must start with a single '/' and never '//' or '/\' or contain protocol schemes or control chars
+  if (/[\x00-\x1f\x7f]/.test(trimmed)) {
+    return fallback;
+  }
   if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\')) {
     return fallback;
   }
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmed)) {
-    return fallback;
-  }
-  if (trimmed.includes('\r') || trimmed.includes('\n')) {
     return fallback;
   }
   return trimmed;
@@ -294,12 +294,11 @@ export function validatePasswordStrength(
 // 5. SAFE FILE UPLOAD VALIDATION (BOOK COVERS)
 // ============================================================================
 
-const ALLOWED_COVER_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.svg'];
+const ALLOWED_COVER_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
 const ALLOWED_COVER_MIMES = [
   'image/jpeg',
   'image/png',
   'image/webp',
-  'image/svg+xml',
 ];
 const MAX_COVER_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -332,8 +331,8 @@ export function validateCoverUpload(
 
   const lowerName = fileName.toLowerCase();
   const hasAllowedExt = ALLOWED_COVER_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
-  // Block double-extension attacks such as cover.php.jpg or cover.js.png
-  const hasDangerousSegment = /\.(php|exe|sh|bat|js|mjs|html|htm|jsp|asp|py)\./i.test(
+  // Block double-extension attacks such as cover.php.jpg or cover.svg.png
+  const hasDangerousSegment = /\.(php|exe|sh|bat|js|mjs|html|htm|xhtml|xml|svg|swf|jsp|asp|py)\./i.test(
     lowerName
   );
   const hasAllowedMime = ALLOWED_COVER_MIMES.includes(mimeType);
@@ -343,8 +342,8 @@ export function validateCoverUpload(
       isValid: false,
       error:
         lang === 'mr'
-          ? 'फक्त सुरक्षित इमेज फाईल्स (JPG, PNG, WEBP, SVG) स्वीकारल्या जातात.'
-          : 'Only safe image files (JPG, PNG, WEBP, SVG) are permitted for book covers.',
+          ? 'फक्त सुरक्षित इमेज फाईल्स (JPG, PNG, WEBP) स्वीकारल्या जातात.'
+          : 'Only safe raster image files (JPG, PNG, WEBP) are permitted for book covers.',
     };
   }
 

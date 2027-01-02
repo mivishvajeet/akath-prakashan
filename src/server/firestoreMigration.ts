@@ -56,7 +56,7 @@ export function createRollbackSnapshot(
   const base = path.basename(sourceFilePath, path.extname(sourceFilePath));
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const rollbackPath = path.join(dir, `${base}.rollback-${stamp}.json`);
-  fs.writeFileSync(rollbackPath, rawJson, 'utf-8');
+  fs.writeFileSync(rollbackPath, rawJson, { encoding: 'utf-8', mode: 0o600 });
   return rollbackPath;
 }
 

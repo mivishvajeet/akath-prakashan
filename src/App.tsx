@@ -106,9 +106,6 @@ const PolicyDocumentView = lazy(() =>
 const AdminDashboardView = lazy(() =>
   loadAdminAndAuditViews().then((m) => ({ default: m.AdminDashboardView }))
 );
-const TechnicalAuditView = lazy(() =>
-  loadAdminAndAuditViews().then((m) => ({ default: m.TechnicalAuditView }))
-);
 
 function prefetchRouteChunk(path: string) {
   const clean = normalizeAppRoutePath((path || '/').split('?')[0]);
@@ -137,8 +134,6 @@ function prefetchRouteChunk(path: string) {
       void loadMiniCartDrawer();
     }
     void loadCommerceAndPolicyViews();
-  } else if (clean.startsWith('/admin') || clean === '/audit') {
-    void loadAdminAndAuditViews();
   } else if (
     clean === '/login' ||
     clean === '/register' ||
@@ -258,6 +253,19 @@ export default function App() {
       articles,
       lang,
     });
+    const isAdminRoute =
+      currentPath === '/admin' || currentPath.startsWith('/admin/');
+    let robotsMeta = document.querySelector('meta[name="robots"]');
+    if (isAdminRoute) {
+      if (!robotsMeta) {
+        robotsMeta = document.createElement('meta');
+        robotsMeta.setAttribute('name', 'robots');
+        document.head.appendChild(robotsMeta);
+      }
+      robotsMeta.setAttribute('content', 'noindex, nofollow');
+    } else if (robotsMeta) {
+      robotsMeta.setAttribute('content', 'index, follow');
+    }
   }, [currentPath, books, authors, articles, lang]);
 
   // History popstate listener with smooth scroll-position restoration
@@ -381,49 +389,6 @@ export default function App() {
     [navigate]
   );
 
-  const handleQuickPersonaSwitch = useCallback(
-    async (
-      persona: 'reader' | 'author' | 'admin' | 'guest',
-      targetPath?: string
-    ) => {
-      if (persona === 'guest') {
-        authSessionRevisionRef.current += 1;
-        setAuthSessionTokens(null, null);
-        setAuthUser(null);
-        setCsrfToken(null);
-        navigate(targetPath || '/');
-        return;
-      }
-      try {
-        const res = await fetch('/api/auth/sandbox-persona', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ persona }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.user) {
-            authSessionRevisionRef.current += 1;
-            setAuthSessionTokens(
-              data.sessionToken || null,
-              data.csrfToken || null
-            );
-            setAuthUser(data.user);
-            setCsrfToken(data.csrfToken || null);
-            if (Array.isArray(data.mergedCart) && data.mergedCart.length > 0) {
-              setCartItems(data.mergedCart);
-            }
-            navigate(targetPath || data.redirectTo || '/account');
-          }
-        }
-      } catch {
-        // Ignore network error
-      }
-    },
-    [navigate]
-  );
-
   const handleLogout = useCallback(async () => {
     try {
       await Promise.allSettled([
@@ -528,11 +493,14 @@ export default function App() {
     const syncCartQuote = async () => {
       setLoadingQuote(true);
       try {
-        const res = await fetch('/api/cart/quote', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ items: cartItems, lang }),
-        });
+        const res = await authFetch(
+          '/api/cart/quote',
+          {
+            method: 'POST',
+            body: JSON.stringify({ items: cartItems, lang }),
+          },
+          csrfToken
+        );
         if (res.ok && !cancelled) {
           const quote: CartQuoteResponse = await res.json();
           setCartQuote(quote);
@@ -883,8 +851,13 @@ export default function App() {
       );
     }
 
-    // 4. Administrator Routes (/admin, /admin/users, /admin/books, /admin/orders)
-    if (currentPath === '/admin' || currentPath.startsWith('/admin/')) {
+    // 4. Private Administrator Routes (/admin, /admin/users, /admin/books, /admin/orders)
+    // Stealth behavior: non-admins fall through to the generic 404 card without
+    // disclosing the admin console or loading its JS chunk.
+    if (
+      (currentPath === '/admin' || currentPath.startsWith('/admin/')) &&
+      authUser?.role === 'admin'
+    ) {
       const sub = currentPath.replace('/admin', '').replace(/^\//, '');
       const validAdminRoutes = [
         'overview',
@@ -905,7 +878,6 @@ export default function App() {
           activeSubRoute={adminSubRoute}
           onNavigate={navigate}
           onRefreshBootstrap={fetchBootstrap}
-          onQuickPersonaSwitch={handleQuickPersonaSwitch}
         />
       );
     }
@@ -1094,10 +1066,6 @@ export default function App() {
       return <PolicyDocumentView policyType={pType} onNavigate={navigate} />;
     }
 
-    if (currentPath === '/audit') {
-      return <TechnicalAuditView />;
-    }
-
     // 404 Not Found
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
@@ -1146,7 +1114,6 @@ export default function App() {
           onOpenMiniCart={handleOpenMiniCart}
           user={authUser}
           onLogout={handleLogout}
-          onQuickPersonaSwitch={handleQuickPersonaSwitch}
           immersiveHidden={isImmersiveNavHidden}
         />
 

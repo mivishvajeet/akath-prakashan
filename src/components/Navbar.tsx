@@ -34,10 +34,6 @@ interface NavbarProps {
   onOpenMiniCart?: () => void;
   user?: PublicUserProfile | null;
   onLogout?: () => Promise<void>;
-  onQuickPersonaSwitch?: (
-    persona: 'reader' | 'author' | 'admin' | 'guest',
-    targetPath?: string
-  ) => Promise<void>;
   immersiveHidden?: boolean;
 }
 

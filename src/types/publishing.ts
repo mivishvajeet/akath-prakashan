@@ -611,6 +611,7 @@ export interface PublicUserProfile {
   staffPermissions?: Permission[];
   accountStatus: AccountStatus;
   emailVerified: boolean;
+  phoneVerified?: boolean;
   linkedAuthorId?: string;
   wishlistBookIds: string[];
   personalReadingList: {
@@ -661,6 +662,7 @@ export interface BookReviewRecord {
   id: string;
   bookId: string;
   userId: string;
+  isOwner?: boolean;
   reviewerName: string;
   rating: number; // 1 to 5
   title: string;

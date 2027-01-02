@@ -382,6 +382,8 @@ export const VachankattaHubView: React.FC<VachankattaHubViewProps> = ({
                             <iframe
                               src={resolvePublicAssetUrl(ex.pdfDocumentUrl)}
                               title={`${ex.title} PDF`}
+                              sandbox="allow-same-origin"
+                              referrerPolicy="no-referrer"
                               className="w-full h-[480px]"
                             />
                           </div>

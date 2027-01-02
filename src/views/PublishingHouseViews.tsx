@@ -1240,13 +1240,6 @@ export const SubmitManuscriptView: React.FC<SubmitManuscriptViewProps> = ({
                   : 'Track Your Submitted Manuscript by Reference Code'}
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => handleTrackManuscript('AK-MS-101')}
-              className="text-[12px] font-mono text-[#243B8A] hover:underline cursor-pointer"
-            >
-              {lang === 'mr' ? 'नमुना पहा: AK-MS-101' : 'Try Sample: AK-MS-101'}
-            </button>
           </div>
 
           <div className="flex flex-col sm:flex-row gap-2.5">

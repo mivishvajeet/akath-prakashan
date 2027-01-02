@@ -83,18 +83,7 @@ export interface FirestoreErrorInfo {
   error: string;
   operationType: OperationType;
   path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    phoneNumber?: string | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
+  isAuthenticated: boolean;
 }
 
 export function handleFirestoreError(
@@ -102,25 +91,14 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  // Never emit user PII (UID, email, phone, providerInfo) into console logs or thrown errors
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      phoneNumber: auth.currentUser?.phoneNumber,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
     operationType,
     path,
+    isAuthenticated: Boolean(auth.currentUser),
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore Error:', errInfo.operationType, errInfo.path);
   throw new Error(JSON.stringify(errInfo));
 }
 
@@ -211,7 +189,8 @@ export async function syncUserProfileToCloud(
       120
     ),
     email: truncateStr(
-      profile.email ||
+      (currentUser.emailVerified && currentUser.email) ||
+        profile.email ||
         currentUser.email ||
         (normalizedPhone ? `phone.${normalizedPhone}@users.akathpublication.in` : ''),
       254
@@ -243,15 +222,23 @@ export async function syncUserProfileToCloud(
     const existingSnap = await getDoc(doc(db, 'users', uid));
     if (existingSnap.exists()) {
       const existingData = existingSnap.data();
-      await setDoc(doc(db, 'users', uid), {
+      // Preserve immutable verification flags on owner updates to match hardened firestore.rules
+      const updatePayload: Record<string, unknown> = {
         ...payload,
         id: existingData.id || uid,
         ownerUid: existingData.ownerUid || uid,
         email: existingData.email || payload.email,
         role: existingData.role || payload.role,
         accountStatus: existingData.accountStatus || 'active',
+        emailVerified: Boolean(existingData.emailVerified),
         createdAt: existingData.createdAt || payload.createdAt,
-      });
+      };
+      if ('phoneVerified' in existingData) {
+        updatePayload.phoneVerified = Boolean(existingData.phoneVerified);
+      } else {
+        delete updatePayload.phoneVerified;
+      }
+      await setDoc(doc(db, 'users', uid), updatePayload);
     } else {
       await setDoc(doc(db, 'users', uid), payload);
     }
@@ -343,17 +330,21 @@ export function buildOrderPayload(
 ): Record<string, unknown> {
   const orderId = sanitizeId(order.id, 'ord');
   const cleanUid = sanitizeId(uid, 'usr');
+  const intSubtotal = Math.max(0, Math.min(1000000, Math.round(Number(order.subtotal) || 0)));
+  const intShipping = Math.max(0, Math.min(10000, Math.round(Number(order.shippingCost) || 0)));
+  const intGrandTotal = intSubtotal + intShipping;
   const payload: Record<string, unknown> = {
     id: orderId,
     orderNumber: sanitizeId(order.orderNumber || orderId, 'AK'),
     userId: cleanUid,
     customerName: truncateStr(order.customer?.fullName || 'Reader', 120),
     customerEmail: truncateStr(order.customer?.email || fallbackEmail, 254),
-    subtotal: Math.max(0, Math.min(1000000, Number(order.subtotal) || 0)),
-    shippingCost: Math.max(0, Math.min(10000, Number(order.shippingCost) || 0)),
-    grandTotal: Math.max(0, Math.min(1010000, Number(order.grandTotal) || 0)),
+    subtotal: intSubtotal,
+    shippingCost: intShipping,
+    grandTotal: intGrandTotal,
     status: isCreate ? 'confirmed' : mapOrderStatusToFirestore(order.orderStatus),
-    paymentStatus: mapPaymentStatusToFirestore(order.paymentStatus),
+    // Hardened firestore.rules require pending paymentStatus on non-admin order create
+    paymentStatus: isCreate ? 'pending' : mapPaymentStatusToFirestore(order.paymentStatus),
     paymentGateway:
       order.paymentMethod === 'institutional_invoice'
         ? 'institutional_invoice'
@@ -817,7 +808,13 @@ export async function cancelOrderInCloud(orderId: string): Promise<void> {
     const existingSnap = await getDoc(doc(db, 'orders', cleanId));
     if (!existingSnap.exists()) return;
     const data = existingSnap.data();
-    if (data.status === 'delivered' || data.status === 'cancelled') return;
+    if (
+      data.status === 'shipped' ||
+      data.status === 'delivered' ||
+      data.status === 'cancelled'
+    ) {
+      return;
+    }
     await updateDoc(doc(db, 'orders', cleanId), {
       status: 'cancelled',
       updatedAt: new Date().toISOString(),
@@ -1167,17 +1164,18 @@ export async function uploadManuscriptAttachmentToStorage(
   const cleanRef = sanitizeId(referenceCode || `AKMS-${Date.now()}`, 'AKMS');
   const storagePath = `manuscripts/${uid}/${cleanRef}/${Date.now()}_${safeName}`;
   const fileRef = storageRef(storage, storagePath);
-  const snap = await uploadBytes(fileRef, file, {
+  await uploadBytes(fileRef, file, {
     contentType: file.type,
     customMetadata: {
       referenceCode: cleanRef,
       originalName: safeName,
     },
   });
-  const downloadUrl = await getDownloadURL(snap.ref);
+  // Intentionally avoid getDownloadURL() on private author manuscripts so permanent
+  // bearer URLs bypassing Storage Security Rules are never minted client-side.
   return {
     storagePath,
-    downloadUrl,
+    downloadUrl: '',
     fileName: safeName,
     mimeType: file.type,
     sizeBytes: file.size,

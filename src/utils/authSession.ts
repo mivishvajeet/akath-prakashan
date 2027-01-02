@@ -50,6 +50,17 @@ export function getAuthSessionTokens(): {
   }
 }
 
+function isSameOriginApiUrl(url: string): boolean {
+  if (url.startsWith('/api/')) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return parsed.origin === window.location.origin && parsed.pathname.startsWith('/api/');
+  } catch {
+    return false;
+  }
+}
+
 export async function authFetch(
   url: string,
   options: RequestInit = {},
@@ -59,17 +70,20 @@ export async function authFetch(
   if (!headers.has('Content-Type') && options.body) {
     headers.set('Content-Type', 'application/json');
   }
-  const stored = getAuthSessionTokens();
-  const effectiveCsrf = csrfToken || stored.csrfToken;
-  if (effectiveCsrf && !headers.has('X-CSRF-Token')) {
-    headers.set('X-CSRF-Token', effectiveCsrf);
-  }
-  if (stored.sessionToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${stored.sessionToken}`);
+  const sameOriginApi = isSameOriginApiUrl(url);
+  if (sameOriginApi) {
+    const stored = getAuthSessionTokens();
+    const effectiveCsrf = csrfToken || stored.csrfToken;
+    if (effectiveCsrf && !headers.has('X-CSRF-Token')) {
+      headers.set('X-CSRF-Token', effectiveCsrf);
+    }
+    if (stored.sessionToken && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${stored.sessionToken}`);
+    }
   }
   return fetch(url, {
     ...options,
-    credentials: 'include',
+    credentials: sameOriginApi ? 'include' : options.credentials ?? 'omit',
     headers,
   });
 }

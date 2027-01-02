@@ -7,6 +7,30 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // Assumed Data Model (Summary)
+    // =========================================================================
+    // - /admins/{adminId}: { uid, email, createdAt } (admin-managed)
+    // - /users/{userId}: PII-isolated profile; email/emailVerified/phoneVerified
+    //   bound to Firebase Auth token claims on create and immutable for owners.
+    // - /addresses/{addressId}: PII-isolated saved Indian shipping addresses.
+    // - /cart_sessions/{userId}: Owner-only cart sync (items <= 30).
+    // - /orders/{orderId}: Owner create (pending/confirmed, integer INR sum);
+    //   owner cancel blocked once shipped/delivered/cancelled; admin fulfilment.
+    // - /orders/{orderId}/payments/{paymentId}: Immutable admin payment ledger.
+    // - /manuscripts/{manuscriptId}: Author submissions; owner attachmentPath
+    //   scoped to manuscripts/{uid}/..., owner locked after 'received'.
+    // - /author_applications/{applicationId}: Pending create, admin decision.
+    // - /reviews/{reviewId}: Published read; owner cannot delete moderated docs.
+    // - /books/{bookId}, /articles/{articleId}, /site_config/{configId}: Public
+    //   published reads, admin writes; strict coverImageUrl scheme checks.
+    // - /notifications/{notificationId}: Masked alert outbox (admin writes).
+    // - /inquiries/{inquiryId}: Authenticated open create (no adminResponse).
+    // - /newsletter/{subscriberId}: Admin-only PII isolation.
+    // - /inventory_transactions/{transactionId}: Immutable admin stock ledger.
+    // - /server_snapshots/{bucketId}: Admin-only monotonic versioned backup.
+    // =========================================================================
+
+    // =========================================================================
     // GLOBAL HARDENED PRIMITIVES
     // =========================================================================
 
@@ -26,19 +50,131 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isEmailVerifiedToken() {
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmailClaim() {
+      return isEmailVerifiedToken() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string;
+    }
+
+    function hasVerifiedPhoneClaim() {
+      return isSignedIn() &&
+        'phone_number' in request.auth.token &&
+        request.auth.token.phone_number is string &&
+        request.auth.token.phone_number.size() >= 10;
+    }
+
     // Supports both verified Email/Google accounts AND verified Firebase Phone OTP accounts
     function isVerifiedUser() {
-      return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        (request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 10)
+      return isEmailVerifiedToken() || hasVerifiedPhoneClaim();
+    }
+
+    // Binds user profile email on create to verified token email or verified phone synthetic email
+    function isBoundUserEmail(email) {
+      return (
+        hasVerifiedEmailClaim() &&
+        email.lower() == request.auth.token.email.lower()
+      ) || (
+        hasVerifiedPhoneClaim() &&
+        (
+          (request.auth.token.phone_number.matches('^\\+91[6-9][0-9]{9}$') &&
+            email.lower() == 'phone.' + request.auth.token.phone_number.replace('^\\+91', '') + '@users.akathpublication.in') ||
+          (!request.auth.token.phone_number.matches('^\\+91[6-9][0-9]{9}$') &&
+            email.matches('^phone\\.[0-9]{10,15}@users\\.akathpublication\\.in$'))
+        )
       );
+    }
+
+    function isValidAuthProviderItem(item) {
+      return item is string && item.size() >= 1 && item.size() <= 40;
+    }
+
+    function isValidAuthProvidersList(list) {
+      // LIMITATION: Firestore Rules CEL does not support loops over arbitrary lists.
+      // Because authProviders is capped at 6 entries, every slot is validated directly here;
+      // server-side/Admin SDK validation remains authoritative.
+      return list is list &&
+        list.size() <= 6 &&
+        (list.size() < 1 || isValidAuthProviderItem(list[0])) &&
+        (list.size() < 2 || isValidAuthProviderItem(list[1])) &&
+        (list.size() < 3 || isValidAuthProviderItem(list[2])) &&
+        (list.size() < 4 || isValidAuthProviderItem(list[3])) &&
+        (list.size() < 5 || isValidAuthProviderItem(list[4])) &&
+        (list.size() < 6 || isValidAuthProviderItem(list[5]));
+    }
+
+    function isValidWishlistBookId(item) {
+      return isValidId(item);
+    }
+
+    function isValidWishlistBookIds(list) {
+      // LIMITATION: Firestore Rules CEL cannot loop arbitrary-length lists without exceeding AST limits.
+      // Inspects boundary entries ([0] and [size()-1]) plus list length ceiling (50);
+      // server-side/Admin SDK validation remains authoritative for full per-element sanitization.
+      return list is list &&
+        list.size() <= 50 &&
+        (list.size() == 0 || (
+          isValidWishlistBookId(list[0]) &&
+          isValidWishlistBookId(list[list.size() - 1])
+        ));
+    }
+
+    function isValidCartItem(item) {
+      return item is map &&
+        item.keys().hasAll(['bookId', 'quantity']) &&
+        item.keys().hasOnly(['bookId', 'quantity']) &&
+        isValidId(item.bookId) &&
+        item.quantity is int && item.quantity >= 1 && item.quantity <= 20;
+    }
+
+    function isValidManuscriptMimeType(mime) {
+      return mime is string &&
+        mime.size() <= 100 &&
+        mime in [
+          'application/pdf',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/msword',
+          'text/plain'
+        ];
+    }
+
+    function isValidOwnerManuscriptAttachment(data) {
+      return !('attachmentPath' in data) || (
+        data.attachmentPath is string &&
+        data.attachmentPath.size() >= 15 &&
+        data.attachmentPath.size() <= 300 &&
+        data.attachmentPath.matches('^manuscripts/' + request.auth.uid + '/.+') &&
+        !data.attachmentPath.matches('.*\\.\\..*') &&
+        'attachmentMimeType' in data &&
+        isValidManuscriptMimeType(data.attachmentMimeType)
+      );
+    }
+
+    function isValidCoverImageUrl(url) {
+      return url is string &&
+        url.size() >= 2 &&
+        url.size() <= 500 &&
+        (url.matches('^https://.+') || url.matches('^/[^/].*'));
+    }
+
+    function isValidWhatsappFallbackUrl(url) {
+      return url is string &&
+        url.size() <= 800 &&
+        url.matches('^https://api\\.whatsapp\\.com/send/.*');
     }
 
     // Bootstrapped Admin strictly requires verified email (blocks email spoofing)
     function isBootstrappedAdminEmail() {
       return isSignedIn() &&
         request.auth.token.email_verified == true &&
-        request.auth.token.email == 'vishudhawle11111@gmail.com';
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'vishudhawle11111@gmail.com';
     }
 
     function isAdmin() {
@@ -77,21 +213,13 @@ service cloud.firestore {
         data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
         (!('phone' in data) || (data.phone is string && data.phone.size() == 10 && data.phone.matches('^[6-9][0-9]{9}$'))) &&
         (!('phoneVerified' in data) || data.phoneVerified is bool) &&
-        (!('authProviders' in data) || (
-          data.authProviders is list &&
-          data.authProviders.size() <= 6 &&
-          (data.authProviders.size() == 0 || (data.authProviders[0] is string && data.authProviders[0].size() <= 40))
-        )) &&
+        (!('authProviders' in data) || isValidAuthProvidersList(data.authProviders)) &&
         (!('city' in data) || (data.city is string && data.city.size() <= 80)) &&
         (!('bio' in data) || (data.bio is string && data.bio.size() <= 1000)) &&
         data.role is string && data.role.size() <= 20 && data.role in ['reader', 'author', 'staff', 'admin'] &&
         data.accountStatus is string && data.accountStatus.size() <= 20 && data.accountStatus in ['active', 'suspended', 'deactivated'] &&
         data.emailVerified is bool &&
-        (!('wishlistBookIds' in data) || (
-          data.wishlistBookIds is list &&
-          data.wishlistBookIds.size() <= 50 &&
-          (data.wishlistBookIds.size() == 0 || (data.wishlistBookIds[0] is string && data.wishlistBookIds[0].size() <= 128))
-        )) &&
+        (!('wishlistBookIds' in data) || isValidWishlistBookIds(data.wishlistBookIds)) &&
         data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
         data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 64;
     }
@@ -126,12 +254,14 @@ service cloud.firestore {
         data.keys().hasOnly(['userId', 'items', 'updatedAt']) &&
         data.userId is string && data.userId.size() >= 2 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.userId == request.auth.uid &&
+        // LIMITATION: Firestore Rules CEL cannot loop arbitrary-length lists.
+        // Validates boundary entries ([0] and [size()-1]) plus size <= 30;
+        // server-side/Admin SDK validation remains authoritative for full cart sanitization.
         data.items is list &&
         data.items.size() <= 30 &&
         (data.items.size() == 0 || (
-          data.items[0] is map &&
-          data.items[0].bookId is string && data.items[0].bookId.size() <= 128 &&
-          data.items[0].quantity is number && data.items[0].quantity >= 1 && data.items[0].quantity <= 20
+          isValidCartItem(data.items[0]) &&
+          isValidCartItem(data.items[data.items.size() - 1])
         )) &&
         data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 64;
     }
@@ -155,9 +285,10 @@ service cloud.firestore {
         data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120 &&
         data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 254 &&
         (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 20)) &&
-        data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000 &&
-        data.shippingCost is number && data.shippingCost >= 0 && data.shippingCost <= 10000 &&
-        data.grandTotal is number && data.grandTotal >= 0 && data.grandTotal <= 1010000 &&
+        data.subtotal is int && data.subtotal >= 0 && data.subtotal <= 1000000 &&
+        data.shippingCost is int && data.shippingCost >= 0 && data.shippingCost <= 10000 &&
+        data.grandTotal is int && data.grandTotal >= 0 && data.grandTotal <= 1010000 &&
+        data.grandTotal == data.subtotal + data.shippingCost &&
         data.status is string && data.status.size() <= 32 && data.status in ['confirmed', 'processing', 'shipped', 'delivered', 'cancelled'] &&
         (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus.size() <= 32 && data.paymentStatus in ['pending', 'success', 'failed', 'expired', 'refunded'])) &&
         (!('paymentGateway' in data) || (data.paymentGateway is string && data.paymentGateway.size() <= 32)) &&
@@ -215,9 +346,15 @@ service cloud.firestore {
         data.manuscriptTitle is string && data.manuscriptTitle.size() >= 2 && data.manuscriptTitle.size() <= 200 &&
         data.genre is string && data.genre.size() >= 1 && data.genre.size() <= 64 &&
         data.synopsis is string && data.synopsis.size() >= 10 && data.synopsis.size() <= 5000 &&
-        (!('attachmentPath' in data) || (data.attachmentPath is string && data.attachmentPath.size() <= 300)) &&
+        (!('attachmentPath' in data) || (
+          data.attachmentPath is string &&
+          data.attachmentPath.size() >= 15 &&
+          data.attachmentPath.size() <= 300 &&
+          data.attachmentPath.matches('^manuscripts/[a-zA-Z0-9_\\-]+/.+') &&
+          !data.attachmentPath.matches('.*\\.\\..*')
+        )) &&
         (!('attachmentFileName' in data) || (data.attachmentFileName is string && data.attachmentFileName.size() <= 160)) &&
-        (!('attachmentMimeType' in data) || (data.attachmentMimeType is string && data.attachmentMimeType.size() <= 100)) &&
+        (!('attachmentMimeType' in data) || isValidManuscriptMimeType(data.attachmentMimeType)) &&
         (!('editorialFeedback' in data) || (data.editorialFeedback is string && data.editorialFeedback.size() <= 3000)) &&
         data.status is string && data.status.size() <= 32 && data.status in ['received', 'editorial_review', 'shortlisted', 'accepted', 'declined'] &&
         data.submittedAt is string && data.submittedAt.size() >= 10 && data.submittedAt.size() <= 64 &&
@@ -249,7 +386,7 @@ service cloud.firestore {
         data.userId is string && data.userId.size() >= 2 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
         (data.userId == request.auth.uid || isAdmin()) &&
         data.reviewerName is string && data.reviewerName.size() >= 2 && data.reviewerName.size() <= 120 &&
-        data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
         data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 2500 &&
         data.status is string && data.status.size() <= 24 && data.status in ['published', 'hidden', 'flagged'] &&
@@ -272,10 +409,10 @@ service cloud.firestore {
         (!('category' in data) || (data.category is string && data.category.size() <= 64)) &&
         (!('isbn' in data) || (data.isbn is string && data.isbn.size() <= 32)) &&
         data.price is number && data.price >= 0 && data.price <= 100000 &&
-        data.stock is number && data.stock >= 0 && data.stock <= 1000000 &&
-        (!('reservedStock' in data) || (data.reservedStock is number && data.reservedStock >= 0 && data.reservedStock <= 1000000)) &&
-        (!('lowStockThreshold' in data) || (data.lowStockThreshold is number && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 10000)) &&
-        (!('coverImageUrl' in data) || (data.coverImageUrl is string && data.coverImageUrl.size() <= 500)) &&
+        data.stock is int && data.stock >= 0 && data.stock <= 1000000 &&
+        (!('reservedStock' in data) || (data.reservedStock is int && data.reservedStock >= 0 && data.reservedStock <= 1000000)) &&
+        (!('lowStockThreshold' in data) || (data.lowStockThreshold is int && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 10000)) &&
+        (!('coverImageUrl' in data) || isValidCoverImageUrl(data.coverImageUrl)) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 5000)) &&
         data.publicationStatus is string && data.publicationStatus in ['draft', 'submitted_for_review', 'published', 'archived'] &&
         data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 64;
@@ -318,10 +455,10 @@ service cloud.firestore {
         data.channel is string && data.channel in ['email', 'whatsapp'] &&
         data.recipientMasked is string && data.recipientMasked.size() >= 3 && data.recipientMasked.size() <= 160 &&
         data.status is string && data.status in ['queued', 'sent', 'failed'] &&
-        data.retryCount is number && data.retryCount >= 0 && data.retryCount <= 20 &&
+        data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 20 &&
         (!('failureReason' in data) || (data.failureReason is string && data.failureReason.size() <= 400)) &&
         data.payloadSummary is string && data.payloadSummary.size() >= 2 && data.payloadSummary.size() <= 600 &&
-        (!('whatsappFallbackUrl' in data) || (data.whatsappFallbackUrl is string && data.whatsappFallbackUrl.size() <= 800)) &&
+        (!('whatsappFallbackUrl' in data) || isValidWhatsappFallbackUrl(data.whatsappFallbackUrl)) &&
         data.createdAt is string && data.createdAt.size() >= 10 && data.createdAt.size() <= 64 &&
         (!('deliveredAt' in data) || (data.deliveredAt is string && data.deliveredAt.size() <= 64));
     }
@@ -357,8 +494,8 @@ service cloud.firestore {
         data.id is string && data.id.size() >= 2 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.bookId is string && data.bookId.size() >= 2 && data.bookId.size() <= 128 && data.bookId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.type is string && data.type in ['reserve', 'deduct', 'release', 'manual_adjust'] &&
-        data.delta is number && data.delta >= -100000 && data.delta <= 100000 &&
-        data.resultingStock is number && data.resultingStock >= 0 && data.resultingStock <= 1000000 &&
+        data.delta is int && data.delta >= -100000 && data.delta <= 100000 &&
+        data.resultingStock is int && data.resultingStock >= 0 && data.resultingStock <= 1000000 &&
         (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
         (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 128)) &&
         (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
@@ -371,7 +508,7 @@ service cloud.firestore {
         data.keys().hasOnly(['bucketId', 'updatedAt', 'version', 'payloadJson']) &&
         data.bucketId is string && data.bucketId.size() >= 2 && data.bucketId.size() <= 64 && data.bucketId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.updatedAt is string && data.updatedAt.size() >= 10 && data.updatedAt.size() <= 64 &&
-        data.version is number && data.version >= 1 &&
+        data.version is int && data.version >= 1 &&
         (!('payloadJson' in data) || (data.payloadJson is string && data.payloadJson.size() <= 900000));
     }
 
@@ -399,7 +536,14 @@ service cloud.firestore {
         request.auth.uid == userId &&
         isValidUserProfile(incoming()) &&
         incoming().id == userId &&
+        incoming().ownerUid == request.auth.uid &&
         incoming().accountStatus == 'active' &&
+        incoming().emailVerified == isEmailVerifiedToken() &&
+        (
+          (!('phoneVerified' in incoming()) && !hasVerifiedPhoneClaim()) ||
+          ('phoneVerified' in incoming() && incoming().phoneVerified == hasVerifiedPhoneClaim())
+        ) &&
+        isBoundUserEmail(incoming().email) &&
         (incoming().role == 'reader' || (isBootstrappedAdminEmail() && incoming().role == 'admin'));
       allow update: if isVerifiedUser() && isValidId(userId) && isValidUserProfile(incoming()) && (
         isAdmin() || (
@@ -413,8 +557,8 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           existing().accountStatus == 'active' &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'phone', 'phoneVerified', 'authProviders', 'city', 'bio',
-            'wishlistBookIds', 'emailVerified', 'updatedAt'
+            'name', 'phone', 'authProviders', 'city', 'bio',
+            'wishlistBookIds', 'updatedAt'
           ])
         )
       );
@@ -469,11 +613,20 @@ service cloud.firestore {
         isValidOrderRecord(incoming()) &&
         incoming().id == orderId &&
         incoming().status == 'confirmed' &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+        (isAdmin() || (
+          incoming().userId == request.auth.uid &&
+          'paymentStatus' in incoming() &&
+          incoming().paymentStatus == 'pending' &&
+          !incoming().keys().hasAny([
+            'cashfreeOrderId', 'courierPartner', 'trackingNumber',
+            'dispatchedAt', 'deliveredAt'
+          ]) &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ));
       allow update: if isVerifiedUser() && isValidId(orderId) && isValidOrderRecord(incoming()) && (
         isAdmin() || (
           existing().userId == request.auth.uid &&
-          !(existing().status in ['delivered', 'cancelled']) &&
+          !(existing().status in ['shipped', 'delivered', 'cancelled']) &&
           incoming().id == existing().id &&
           incoming().orderNumber == existing().orderNumber &&
           incoming().userId == existing().userId &&
@@ -526,11 +679,18 @@ service cloud.firestore {
         isValidManuscriptSubmission(incoming()) &&
         incoming().id == manuscriptId &&
         incoming().status == 'received' &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+        (isAdmin() || (
+          incoming().authorUserId == request.auth.uid &&
+          !('editorialFeedback' in incoming()) &&
+          isValidOwnerManuscriptAttachment(incoming()) &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ));
       allow update: if isVerifiedUser() && isValidId(manuscriptId) && isValidManuscriptSubmission(incoming()) && (
         isAdmin() || (
           existing().authorUserId == request.auth.uid &&
-          !(existing().status in ['accepted', 'declined']) &&
+          // Owner edits locked once manuscript enters editorial_review, shortlisted, accepted, or declined
+          existing().status == 'received' &&
+          isValidOwnerManuscriptAttachment(incoming()) &&
           incoming().id == existing().id &&
           incoming().referenceCode == existing().referenceCode &&
           incoming().authorUserId == existing().authorUserId &&
@@ -555,7 +715,11 @@ service cloud.firestore {
         isValidAuthorApplication(incoming()) &&
         incoming().id == applicationId &&
         incoming().status == 'pending' &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid));
+        (isAdmin() || (
+          incoming().userId == request.auth.uid &&
+          !('editorialNote' in incoming()) &&
+          exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ));
       allow update: if isVerifiedUser() && isValidId(applicationId) && isValidAuthorApplication(incoming()) &&
         isAdmin() &&
         incoming().id == existing().id &&
@@ -588,7 +752,10 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['reviewerName', 'rating', 'title', 'comment', 'updatedAt'])
         )
       );
-      allow delete: if isVerifiedUser() && isValidId(reviewId) && (existing().userId == request.auth.uid || isAdmin());
+      allow delete: if isVerifiedUser() && isValidId(reviewId) && (
+        isAdmin() ||
+        (existing().userId == request.auth.uid && existing().status == 'published')
+      );
     }
 
     // =========================================================================
@@ -657,7 +824,11 @@ service cloud.firestore {
     match /inquiries/{inquiryId} {
       allow get: if isVerifiedUser() && isValidId(inquiryId) && isAdmin();
       allow list: if isVerifiedUser() && isAdmin();
-      allow create: if isVerifiedUser() && isValidId(inquiryId) && isValidContactInquiry(incoming()) && incoming().id == inquiryId && incoming().status == 'open';
+      allow create: if isVerifiedUser() && isValidId(inquiryId) &&
+        isValidContactInquiry(incoming()) &&
+        incoming().id == inquiryId &&
+        incoming().status == 'open' &&
+        (isAdmin() || !('adminResponse' in incoming()));
       allow update: if isVerifiedUser() && isValidId(inquiryId) && isValidContactInquiry(incoming()) && isAdmin() &&
         incoming().id == existing().id &&
         incoming().createdAt == existing().createdAt &&

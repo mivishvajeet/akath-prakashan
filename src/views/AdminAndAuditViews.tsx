@@ -42,17 +42,12 @@ export const AdminDashboardView: React.FC<{
   activeSubRoute?: 'overview' | 'users' | 'authors' | 'books' | 'orders' | 'audit';
   onNavigate: (path: string) => void;
   onRefreshBootstrap: () => void;
-  onQuickPersonaSwitch?: (
-    persona: 'reader' | 'author' | 'admin',
-    targetPath?: string
-  ) => Promise<void> | void;
 }> = ({
   user,
   csrfToken,
   activeSubRoute = 'overview',
   onNavigate,
   onRefreshBootstrap,
-  onQuickPersonaSwitch,
 }) => {
   const { lang } = useLanguage();
   const [activeTab, setActiveTab] = useState<
@@ -253,7 +248,6 @@ export const AdminDashboardView: React.FC<{
         }
         intendedPath="/admin"
         onNavigate={onNavigate}
-        onQuickPersonaSwitch={onQuickPersonaSwitch}
       />
     );
   }
@@ -635,20 +629,6 @@ export const AdminDashboardView: React.FC<{
             ? 'प्रशासकीय नियंत्रण कक्ष लोड होत आहे...'
             : 'Loading Administrator Console...'}
         </p>
-        {onQuickPersonaSwitch && (
-          <button
-            type="button"
-            onClick={() => onQuickPersonaSwitch('admin', '/admin')}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#243B8A] text-[#FFFDF7] text-[14px] font-semibold"
-          >
-            <RefreshCw className="w-4 h-4" />
-            <span>
-              {lang === 'mr'
-                ? 'प्रशासक सत्र रीफ्रेश करा'
-                : 'Refresh Admin Session'}
-            </span>
-          </button>
-        )}
       </div>
     );
   }
@@ -705,43 +685,6 @@ export const AdminDashboardView: React.FC<{
               {lang === 'mr' ? 'सक्रिय प्रशासक:' : 'Signed in as:'}{' '}
               <strong className="text-[#FFD966]">{user.name}</strong> ({user.email})
             </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {onQuickPersonaSwitch && (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onQuickPersonaSwitch('author', '/author/dashboard')
-                  }
-                  className="px-3.5 py-2 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/15 text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <Feather className="w-3.5 h-3.5 text-[#FFD966]" />
-                  <span>
-                    {lang === 'mr' ? 'लेखक दालन डेमो' : 'Author Studio Demo'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onQuickPersonaSwitch('reader', '/account')}
-                  className="px-3.5 py-2 rounded-xl bg-[#1B2D6B] hover:bg-white/15 text-[#FFFDF7] border border-white/15 text-[12.5px] font-semibold inline-flex items-center gap-1.5 transition-colors"
-                >
-                  <Users className="w-3.5 h-3.5 text-[#FFD966]" />
-                  <span>
-                    {lang === 'mr' ? 'वाचक खाते डेमो' : 'Reader Account Demo'}
-                  </span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => onNavigate('/audit')}
-              className="px-3.5 py-2 rounded-xl bg-[#FFD966] hover:bg-[#f5cb4d] text-[#252832] text-[12.5px] font-bold inline-flex items-center gap-1.5 transition-colors"
-            >
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{lang === 'mr' ? 'QA परीक्षण मॅट्रिक्स' : 'QA Test Matrix'}</span>
-            </button>
           </div>
         </div>
 

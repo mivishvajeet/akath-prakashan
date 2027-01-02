@@ -377,19 +377,31 @@ export const localEmailOutbox: {
 export function toPublicUserProfile(user: InternalUserRecord): PublicUserProfile {
   return {
     id: user.id,
-    name: user.name,
-    email: user.email,
+    name: user.name || '',
+    email: user.email || '',
     phone: user.phone,
     city: user.city,
     bio: user.bio,
-    role: user.role,
-    staffPermissions: user.staffPermissions ? [...user.staffPermissions] : undefined,
-    accountStatus: user.accountStatus,
-    emailVerified: user.emailVerified,
+    role: user.role || 'reader',
+    staffPermissions: Array.isArray(user.staffPermissions)
+      ? [...user.staffPermissions]
+      : undefined,
+    accountStatus: user.accountStatus || 'active',
+    emailVerified: Boolean(user.emailVerified),
+    phoneVerified: Boolean(user.phoneVerified),
     linkedAuthorId: user.linkedAuthorId,
-    wishlistBookIds: [...user.wishlistBookIds],
-    personalReadingList: user.personalReadingList.map((item) => ({ ...item })),
-    notificationPreferences: { ...user.notificationPreferences },
+    wishlistBookIds: Array.isArray(user.wishlistBookIds)
+      ? [...user.wishlistBookIds]
+      : [],
+    personalReadingList: Array.isArray(user.personalReadingList)
+      ? user.personalReadingList.map((item) => ({ ...item }))
+      : [],
+    notificationPreferences: {
+      newReleases: user.notificationPreferences?.newReleases ?? true,
+      orderUpdates: user.notificationPreferences?.orderUpdates ?? true,
+      vachankattaDigest: user.notificationPreferences?.vachankattaDigest ?? true,
+      publishingAlerts: user.notificationPreferences?.publishingAlerts ?? false,
+    },
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
     lastLoginAt: user.lastLoginAt,

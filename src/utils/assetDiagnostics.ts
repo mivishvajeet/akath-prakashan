@@ -342,7 +342,7 @@ export async function runGitHubPagesAssetDiagnostics(): Promise<void> {
   const report: GitHubPagesDiagnosticReport = {
     timestamp: new Date().toISOString(),
     origin: window.location.origin,
-    currentUrl: window.location.href,
+    currentUrl: `${window.location.origin}${window.location.pathname}`,
     rawPathname: window.location.pathname,
     normalizedRoute,
     configuredViteBaseUrl,

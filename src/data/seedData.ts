@@ -26,7 +26,7 @@ export const PUBLISHER_IDENTITY = {
   email: 'akathpublication@gmail.com',
   whatsappNumber: '919270282932',
   whatsappUrl:
-    'https://api.whatsapp.com/send/?phone=919270282932&text=Hello+Akath+Prakashan%2C%0AName%3A+hi%0AI+am+a%3A+Author%0Aedw&type=phone_number&app_absent=0',
+    'https://api.whatsapp.com/send/?phone=919270282932&text=Hello+Akath+Prakashan%2C+I+would+like+to+connect+regarding+your+publications.&type=phone_number&app_absent=0',
   phoneDisplay: '+91 92702 82932',
   logoUrl: '/assets/akath/akath-logo.png',
   heroBooksUrl: '/assets/akath/hero-books.jpg',

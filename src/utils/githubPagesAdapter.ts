@@ -786,8 +786,7 @@ export function shouldUseStaticApiAdapter(
   return Boolean(
     flags?.staticBundleActive ||
       flags?.viteGithubPages ||
-      normalizedHost.endsWith('.github.io') ||
-      normalizedHost.endsWith('.arthsankalp.com')
+      normalizedHost.endsWith('.github.io')
   );
 }
 

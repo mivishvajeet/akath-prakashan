@@ -1030,7 +1030,9 @@ export const BookDetailView: React.FC<BookDetailViewProps> = ({
                           </span>
                           <strong className="text-[14px] text-[#252832]">{rev.title}</strong>
                         </div>
-                        {(user?.id === rev.userId || user?.role === 'admin') && (
+                        {(Boolean(rev.isOwner) ||
+                          (Boolean(user?.id) && user?.id === rev.userId) ||
+                          user?.role === 'admin') && (
                           <button
                             type="button"
                             onClick={() => handleDeleteReview(rev.id)}

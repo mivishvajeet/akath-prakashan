@@ -22,10 +22,21 @@ service firebase.storage {
         request.auth.token.email == 'vishudhawle11111@gmail.com';
     }
 
-    function isAllowedManuscriptFile() {
+    function isSafeSlug(val) {
+      return val.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isSafeFileName(val) {
+      return val.matches('^[a-zA-Z0-9._-]+$') && !val.matches('.*\\.\\..*');
+    }
+
+    function isAllowedManuscriptFile(fileName) {
       return request.resource != null &&
         request.resource.size > 0 &&
         request.resource.size <= 15 * 1024 * 1024 &&
+        isSafeFileName(fileName) &&
+        fileName.matches('(?i).*\\.(pdf|doc|docx|txt)$') &&
+        !fileName.matches('(?i).*\\.(php|exe|sh|bat|js|mjs|html|htm|xhtml|xml|svg|jsp|asp|py)\\..*') &&
         (
           request.resource.contentType == 'application/pdf' ||
           request.resource.contentType == 'application/msword' ||
@@ -34,10 +45,13 @@ service firebase.storage {
         );
     }
 
-    function isAllowedCoverImage() {
+    function isAllowedCoverImage(fileName) {
       return request.resource != null &&
         request.resource.size > 0 &&
         request.resource.size <= 5 * 1024 * 1024 &&
+        isSafeFileName(fileName) &&
+        fileName.matches('(?i).*\\.(jpg|jpeg|png|webp)$') &&
+        !fileName.matches('(?i).*\\.(php|exe|sh|bat|js|mjs|html|htm|xhtml|xml|svg|jsp|asp|py)\\..*') &&
         (
           request.resource.contentType == 'image/jpeg' ||
           request.resource.contentType == 'image/png' ||
@@ -46,22 +60,27 @@ service firebase.storage {
     }
 
     // 1. Author Manuscript Attachments: strictly private to submitting user + Admin
+    // Split create vs update/delete to prevent unauthorized overwrite or deletion of submitted manuscripts.
     match /manuscripts/{uid}/{refCode}/{fileName} {
       allow read: if isVerifiedUser() && (request.auth.uid == uid || isAdmin());
-      allow write: if isVerifiedUser() &&
+      allow create: if isVerifiedUser() &&
         request.auth.uid == uid &&
         refCode.size() >= 3 && refCode.size() <= 64 &&
-        fileName.size() >= 3 && fileName.size() <= 160 &&
-        isAllowedManuscriptFile();
+        isSafeSlug(refCode) &&
+        fileName.size() >= 5 && fileName.size() <= 160 &&
+        isAllowedManuscriptFile(fileName);
+      allow update, delete: if isAdmin();
     }
 
-    // 2. Book Covers: public read for storefront, Admin-only validated image upload
+    // 2. Book Covers: public read for storefront, Admin-only validated raster image upload
     match /covers/{bookId}/{fileName} {
       allow read: if true;
-      allow write: if isAdmin() &&
+      allow create, update: if isAdmin() &&
         bookId.size() >= 2 && bookId.size() <= 128 &&
-        fileName.size() >= 3 && fileName.size() <= 140 &&
-        isAllowedCoverImage();
+        isSafeSlug(bookId) &&
+        fileName.size() >= 5 && fileName.size() <= 140 &&
+        isAllowedCoverImage(fileName);
+      allow delete: if isAdmin();
     }
 
     // 3. Default Deny Catch-All

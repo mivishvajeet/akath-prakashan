@@ -149,7 +149,7 @@ export const Footer: React.FC<FooterProps> = React.memo(({
           setEmail('');
         }
       } else {
-        const response = await fetch('/api/newsletter', {
+        const response = await fetch('/api/newsletter/subscribe', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: validation.normalizedValue, lang }),
@@ -329,7 +329,7 @@ export const Footer: React.FC<FooterProps> = React.memo(({
               <form
                 onSubmit={handleSubscribe}
                 noValidate
-                action="/api/newsletter"
+                action="/api/newsletter/subscribe"
                 method="post"
                 className="space-y-2.5 pt-1"
               >
@@ -759,7 +759,7 @@ export const Footer: React.FC<FooterProps> = React.memo(({
             <p className="text-[#F5EBDD]/80 inline-flex flex-wrap items-center justify-center gap-1.5">
               <span>Thoughtfully crafted by</span>
               <a
-                href="https://github.com/mivishvajeet"
+                href="https://mivishvajeet.github.io/"
                 target="_blank"
                 rel="noopener noreferrer"
                 data-testid="footer-creator-credit"

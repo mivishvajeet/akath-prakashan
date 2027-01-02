@@ -105,6 +105,8 @@ import {
   getPhoneOtpChallengeFromFirestoreAsync,
   savePhoneOtpChallengeToFirestoreAsync,
   deletePhoneOtpChallengeFromFirestoreAsync,
+  consumePhoneOtpAttemptInFirestoreAsync,
+  deleteFirestoreDocumentAsync,
   checkDistributedRateLimitAsync,
   isLoginThrottledDistributedAsync,
   recordLoginFailureDistributedAsync,
@@ -114,6 +116,9 @@ import {
   getServerFirestoreLayer,
   hydrateStoresFromFirestoreAsync,
   refreshAuthStoresFromFirestoreAsync,
+  refreshCommerceStoresFromFirestoreAsync,
+  claimCashfreeWebhookEventAsync,
+  releaseCashfreeWebhookEventAsync,
   verifyFirebaseGoogleIdentity,
   mergeCloudBundleIntoServer,
 } from './src/server/cloudPersistence';
@@ -135,6 +140,8 @@ import {
   cashfreePaymentsStore,
   createCashfreeUpiSession,
   verifyCashfreeWebhookSignature,
+  hasProcessedCashfreeWebhookEvent,
+  markCashfreeWebhookEventProcessed,
   verifyCashfreeOrderStatusRemote,
   getLatestPaymentForOrder,
   getCashfreeConfig,
@@ -212,14 +219,33 @@ if (process.env.VERCEL) {
     }
     void hydrateStoresOnce()
       .then(async (result) => {
-        if (
-          (storesHydrated || result.hydrated) &&
-          (req.path.startsWith('/api/auth/') || hasUnknownSessionToken(req))
-        ) {
-          try {
-            await refreshAuthStoresFromFirestoreAsync();
-          } catch (error) {
-            console.error('[Akath] Auth store refresh failed:', error);
+        if (storesHydrated || result.hydrated) {
+          if (
+            req.path.startsWith('/api/auth/') ||
+            req.path.startsWith('/api/admin/') ||
+            req.path.startsWith('/api/author/') ||
+            req.path.startsWith('/api/account/') ||
+            req.path.startsWith('/api/orders') ||
+            req.path.startsWith('/api/payments') ||
+            hasUnknownSessionToken(req)
+          ) {
+            try {
+              await refreshAuthStoresFromFirestoreAsync();
+            } catch (error) {
+              console.error('[Akath] Auth store refresh failed:', error);
+            }
+          }
+          if (
+            req.path.startsWith('/api/orders') ||
+            req.path.startsWith('/api/payments') ||
+            req.path.startsWith('/api/webhooks/payment') ||
+            req.path === '/api/cart/quote'
+          ) {
+            try {
+              await refreshCommerceStoresFromFirestoreAsync();
+            } catch (error) {
+              console.error('[Akath] Commerce store refresh failed:', error);
+            }
           }
         }
         next();
@@ -308,12 +334,18 @@ app.use(
 
 const DANGEROUS_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
-function stripDangerousPrototypeKeys(value: unknown, depth = 0): boolean {
-  if (depth > 8 || !value || typeof value !== 'object') return false;
+function stripDangerousPrototypeKeys(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+  depth = 0
+): boolean {
+  if (depth > 64 || !value || typeof value !== 'object') return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
   let foundPoison = false;
   if (Array.isArray(value)) {
     for (const item of value) {
-      if (stripDangerousPrototypeKeys(item, depth + 1)) {
+      if (stripDangerousPrototypeKeys(item, seen, depth + 1)) {
         foundPoison = true;
       }
     }
@@ -324,7 +356,7 @@ function stripDangerousPrototypeKeys(value: unknown, depth = 0): boolean {
     if (DANGEROUS_OBJECT_KEYS.has(key)) {
       delete obj[key];
       foundPoison = true;
-    } else if (stripDangerousPrototypeKeys(obj[key], depth + 1)) {
+    } else if (stripDangerousPrototypeKeys(obj[key], seen, depth + 1)) {
       foundPoison = true;
     }
   }
@@ -344,8 +376,9 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   if (req.path.startsWith('/api/')) {
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: data: https:; frame-src 'self' https://*.firebaseapp.com https://accounts.google.com https://*.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: ws: wss:; frame-ancestors *; base-uri 'self'; form-action 'self'; object-src 'none'"
+      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
     );
+    res.setHeader('X-Frame-Options', 'DENY');
   }
 
   if (req.path.startsWith('/assets/')) {
@@ -357,7 +390,8 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     req.path.startsWith('/api/admin') ||
     req.path.startsWith('/api/orders') ||
     req.path.startsWith('/api/payments') ||
-    req.path.startsWith('/api/webhooks')
+    req.path.startsWith('/api/webhooks') ||
+    req.path === '/api/db/status'
   ) {
     res.setHeader(
       'Cache-Control',
@@ -601,7 +635,7 @@ const ordersStore: OrderRecord[] = [
     orderNumber: 'AK-2026-1041',
     idempotencyKey: 'idem-seed-1041',
     userId: 'usr-seed-reader-1',
-    guestAccessToken: 'gtok-seed-1041-akath-verified-token',
+    guestAccessToken: `gtok-${generateOpaqueToken(20)}`,
     createdAt: '2026-10-20T10:15:00.000Z',
     updatedAt: '2026-10-21T14:30:00.000Z',
     customer: {
@@ -782,11 +816,55 @@ function parseCookies(cookieHeader?: string): Record<string, string> {
   return result;
 }
 
+function isDevAuthShortcutsEnabled(): boolean {
+  return (
+    process.env.NODE_ENV !== 'production' &&
+    process.env.ENABLE_DEV_AUTH_SHORTCUTS === 'true'
+  );
+}
+
+function isSandboxPaymentSimulationEnabled(): boolean {
+  return (
+    process.env.NODE_ENV !== 'production' &&
+    process.env.ALLOW_SANDBOX_PAYMENT_SIMULATION === 'true'
+  );
+}
+
 function shouldUseCrossSiteCookie(req: Request): boolean {
   if (process.env.ALLOW_CROSS_SITE_COOKIES === 'true') return true;
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
-  const origin = String(req.headers.origin || '').toLowerCase();
-  return host.endsWith('.run.app') || origin.endsWith('.run.app');
+  // Never trust attacker-supplied Origin header to downgrade cookies to SameSite=None
+  return host.endsWith('.run.app');
+}
+
+function enforceCsrfOnCookieMutation(
+  req: AuthenticatedRequest,
+  res: Response
+): boolean {
+  if (!req.authViaCookie || !req.authSession) return true;
+  const headerCsrf = req.headers['x-csrf-token'];
+  if (
+    typeof headerCsrf === 'string' &&
+    verifyOpaqueTokenConstantTime(headerCsrf, req.authSession.csrfToken)
+  ) {
+    return true;
+  }
+  recordSecurityAudit({
+    actorUserId: req.authUser?.id || null,
+    actorEmail: req.authUser?.email,
+    actorRole: req.authUser?.role || 'guest',
+    ipAddress: req.ip || '127.0.0.1',
+    action: `CSRF_VALIDATION_FAILED:${req.method}:${req.path}`,
+    targetType: 'session',
+    targetId: req.authSession.id,
+    outcome: 'denied',
+    details: 'Missing or invalid X-CSRF-Token on cookie-authenticated mutation.',
+  });
+  res.status(403).json({
+    error: 'Invalid or missing CSRF security token.',
+    code: 'CSRF_INVALID',
+  });
+  return false;
 }
 
 function setSessionCookie(
@@ -1319,7 +1397,7 @@ app.post('/api/auth/register', async (req: AuthenticatedRequest, res: Response) 
   // Create single-use Email Verification Token (valid 24h)
   const rawVerifyToken = generateOpaqueToken(24);
   const verifyRecord: TokenRecord = {
-    id: `tok-ver-${Date.now()}`,
+    id: `tok-ver-${Date.now()}-${generateOpaqueToken(4)}`,
     userId: newUser.id,
     email: newUser.email,
     tokenHash: hashOpaqueToken(rawVerifyToken),
@@ -1375,7 +1453,7 @@ app.post('/api/auth/register', async (req: AuthenticatedRequest, res: Response) 
     mergedCart,
     redirectTo,
     verificationTokenPreview:
-      process.env.NODE_ENV !== 'production' ? rawVerifyToken : undefined,
+      isDevAuthShortcutsEnabled() ? rawVerifyToken : undefined,
   });
 });
 
@@ -1486,7 +1564,7 @@ app.post(
 
     const rawVerifyToken = generateOpaqueToken(24);
     tokensStore.unshift({
-      id: `tok-ver-${Date.now()}`,
+      id: `tok-ver-${Date.now()}-${generateOpaqueToken(4)}`,
       userId: user.id,
       email: user.email,
       tokenHash: hashOpaqueToken(rawVerifyToken),
@@ -1506,7 +1584,7 @@ app.post(
       ok: true,
       emailDelivered: emailDispatch.delivered,
       verificationTokenPreview:
-        process.env.NODE_ENV !== 'production' ? rawVerifyToken : undefined,
+        isDevAuthShortcutsEnabled() ? rawVerifyToken : undefined,
     });
   }
 );
@@ -1660,6 +1738,7 @@ app.post('/api/auth/login', async (req: AuthenticatedRequest, res: Response) => 
 });
 
 app.post('/api/auth/logout', (req: AuthenticatedRequest, res: Response) => {
+  if (!enforceCsrfOnCookieMutation(req, res)) return;
   if (req.authSession) {
     req.authSession.revokedAt = new Date().toISOString();
     recordSecurityAudit({
@@ -1722,7 +1801,7 @@ app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
     const rawReset = generateOpaqueToken(24);
     devResetToken = rawReset;
     tokensStore.unshift({
-      id: `tok-rst-${Date.now()}`,
+      id: `tok-rst-${Date.now()}-${generateOpaqueToken(4)}`,
       userId: user.id,
       email: user.email,
       tokenHash: hashOpaqueToken(rawReset),
@@ -1732,7 +1811,7 @@ app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
     });
 
     localEmailOutbox.unshift({
-      id: `out-rst-${Date.now()}`,
+      id: `out-rst-${Date.now()}-${generateOpaqueToken(4)}`,
       toEmail: user.email,
       subject: 'Akath Prakashan Password Reset Request',
       purpose: 'password_reset',
@@ -1767,10 +1846,7 @@ app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
       lang === 'mr'
         ? 'जर या ईमेलवर खाते अस्तित्वात असेल, तर पासवर्ड रीसेट सूचना पाठवण्यात आल्या आहेत.'
         : 'If an account exists for that email address, password reset instructions have been sent.',
-    resetTokenPreview:
-      process.env.NODE_ENV !== 'production' && req.headers['x-test-mode'] === 'true'
-        ? devResetToken
-        : undefined,
+    resetTokenPreview: isDevAuthShortcutsEnabled() ? devResetToken : undefined,
   });
 });
 
@@ -1910,7 +1986,7 @@ app.post('/api/auth/provision-admin', (req: Request, res: Response) => {
     invalidateUserSessions(adminUser.id);
   } else {
     adminUser = {
-      id: `usr-admin-${Date.now()}`,
+      id: `usr-admin-${Date.now()}-${generateOpaqueToken(4)}`,
       name,
       email: normalizedEmail,
       role: 'admin',
@@ -1953,8 +2029,8 @@ app.post('/api/auth/provision-admin', (req: Request, res: Response) => {
 // Development/Preview Sandbox Persona Switcher (Only enabled in non-production preview)
 // Uses ephemeral cryptographic sessions without any hardcoded passwords
 app.post('/api/auth/sandbox-persona', (req: AuthenticatedRequest, res: Response) => {
-  if (process.env.NODE_ENV === 'production') {
-    res.status(403).json({ error: 'Sandbox persona switcher is disabled in production.' });
+  if (!isDevAuthShortcutsEnabled()) {
+    res.status(403).json({ error: 'Sandbox persona switcher is disabled.' });
     return;
   }
 
@@ -2072,7 +2148,13 @@ app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) =>
     emailVerified: req.body?.emailVerified,
   });
 
-  if (!verifiedIdentity || !verifiedIdentity.email) {
+  const isGoogleProvider =
+    verifiedIdentity?.signInProvider === 'google.com' ||
+    (!verifiedIdentity?.signInProvider &&
+      Array.isArray(verifiedIdentity?.providerIds) &&
+      verifiedIdentity.providerIds.includes('google.com'));
+
+  if (!verifiedIdentity || !verifiedIdentity.email || !verifiedIdentity.emailVerified || !isGoogleProvider) {
     recordSecurityAudit({
       actorUserId: null,
       actorEmail: typeof req.body?.email === 'string' ? req.body.email : undefined,
@@ -2081,7 +2163,7 @@ app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) =>
       action: 'AUTH_GOOGLE_FAILED',
       targetType: 'user',
       outcome: 'failure',
-      details: 'Invalid or unverified Firebase Google ID token.',
+      details: 'Invalid, unverified, or non-Google Firebase ID token.',
     });
     res.status(401).json({
       error:
@@ -2114,7 +2196,7 @@ app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) =>
       email: normalizedEmail,
       role: isOwnerAdmin ? 'admin' : 'reader',
       accountStatus: 'active',
-      emailVerified: true,
+      emailVerified: Boolean(verifiedIdentity.emailVerified),
       wishlistBookIds: [],
       personalReadingList: [],
       notificationPreferences: {
@@ -2144,7 +2226,13 @@ app.post('/api/auth/google', async (req: AuthenticatedRequest, res: Response) =>
       user.role = 'admin';
       user.accountStatus = 'active';
     }
-    user.emailVerified = true;
+    // Pre-account takeover defense: if an unverified password account is claimed
+    // by a verified Google identity, rotate password and revoke prior sessions.
+    if (!user.emailVerified && verifiedIdentity.emailVerified) {
+      user.passwordHash = hashPassword(generateOpaqueToken(24));
+      invalidateUserSessions(user.id);
+    }
+    user.emailVerified = Boolean(verifiedIdentity.emailVerified);
     user.updatedAt = nowIso;
     if (guestCart.length > 0) {
       user.savedCart = mergeCartItems(user.savedCart, guestCart, (bookId) => {
@@ -2239,8 +2327,11 @@ function linkGuestOrdersForUser(user: InternalUserRecord): number {
     const ordPhone10 = (ord.customer.phone || '').replace(/\D/g, '').slice(-10);
     const ordEmail = (ord.customer.email || '').toLowerCase();
     if (
-      (userPhone10.length === 10 && ordPhone10 === userPhone10) ||
-      (userEmail && !userEmail.endsWith('@users.akathpublication.in') && ordEmail === userEmail)
+      (user.phoneVerified && userPhone10.length === 10 && ordPhone10 === userPhone10) ||
+      (user.emailVerified &&
+        userEmail &&
+        !userEmail.endsWith('@users.akathpublication.in') &&
+        ordEmail === userEmail)
     ) {
       ord.userId = user.id;
       linked += 1;
@@ -2269,6 +2360,22 @@ app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Respons
   }
 
   const { phone, lang } = parsed.data;
+  const matchingAdminForOtp = usersStore.find(
+    (u) =>
+      u.role === 'admin' &&
+      (u.phone || '').replace(/\D/g, '').slice(-10) === phone
+  );
+  if (matchingAdminForOtp && process.env.ALLOW_ADMIN_PHONE_LOGIN !== 'true') {
+    // Return uniform rate/ok-like generic refusal without leaking admin status
+    res.status(403).json({
+      error:
+        lang === 'mr'
+          ? 'या खात्यासाठी फोन OTP लॉगिन सक्षम नाही.'
+          : 'Phone OTP sign-in is not enabled for this account.',
+      code: 'PHONE_LOGIN_DISABLED',
+    });
+    return;
+  }
   const now = Date.now();
   const existing =
     (await getPhoneOtpChallengeFromFirestoreAsync(phone).catch(() => null)) ||
@@ -2319,10 +2426,19 @@ app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Respons
     hourlyCount,
     hourlyResetAt,
   };
+  if (getAdminFirestore()) {
+    try {
+      await savePhoneOtpChallengeToFirestoreAsync(challenge);
+    } catch (err) {
+      console.error('[Akath] Failed to persist OTP challenge in Firestore:', err);
+      res.status(503).json({
+        error: 'OTP service is temporarily unavailable. Please try again shortly.',
+        code: 'OTP_STORE_UNAVAILABLE',
+      });
+      return;
+    }
+  }
   phoneOtpStore.set(phone, challenge);
-  await savePhoneOtpChallengeToFirestoreAsync(challenge).catch((err) => {
-    console.error('[Akath] Failed to persist OTP challenge in Firestore:', err);
-  });
 
   // Dispatch OTP via WhatsApp Cloud API if configured (non-blocking)
   if (process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN) {
@@ -2369,7 +2485,7 @@ app.post('/api/auth/otp/request', async (req: AuthenticatedRequest, res: Respons
       process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN
         ? 'whatsapp_cloud_api'
         : 'sandbox_preview',
-    ...(process.env.NODE_ENV !== 'production' ? { devOtpPreview: otpCode } : {}),
+    ...(isDevAuthShortcutsEnabled() ? { devOtpPreview: otpCode } : {}),
   });
 });
 
@@ -2393,9 +2509,77 @@ app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response
   }
 
   const { phone, otp, name, email, guestCart = [] } = parsed.data;
-  const challenge =
-    (await getPhoneOtpChallengeFromFirestoreAsync(phone).catch(() => null)) ||
-    phoneOtpStore.get(phone);
+  let challenge: PhoneOtpChallengeRecord | undefined;
+  let firestoreAttempt: Awaited<ReturnType<typeof consumePhoneOtpAttemptInFirestoreAsync>> | null = null;
+  if (getAdminFirestore()) {
+    try {
+      firestoreAttempt = await consumePhoneOtpAttemptInFirestoreAsync(
+        phone,
+        OTP_MAX_ATTEMPTS
+      );
+    } catch (err) {
+      console.error('[Akath] OTP attempt transaction failed in Firestore:', err);
+      res.status(503).json({
+        error: 'OTP verification service is temporarily unavailable. Please try again shortly.',
+        code: 'OTP_STORE_UNAVAILABLE',
+      });
+      return;
+    }
+  }
+
+  if (firestoreAttempt) {
+    if (firestoreAttempt.status === 'not_found') {
+      res.status(400).json({
+        error: 'No active OTP found for this mobile number. Please request a new OTP.',
+        code: 'OTP_NOT_FOUND',
+      });
+      return;
+    }
+    if (firestoreAttempt.status === 'expired') {
+      phoneOtpStore.delete(phone);
+      res.status(400).json({
+        error: 'OTP has expired. Please request a fresh code.',
+        code: 'OTP_EXPIRED',
+      });
+      return;
+    }
+    if (firestoreAttempt.status === 'max_attempts') {
+      phoneOtpStore.delete(phone);
+      res.status(429).json({
+        error: 'Maximum OTP verification attempts exceeded. Please request a new OTP.',
+        code: 'OTP_MAX_ATTEMPTS',
+      });
+      return;
+    }
+    challenge = firestoreAttempt.challenge;
+  } else {
+    challenge = phoneOtpStore.get(phone);
+    if (!challenge) {
+      res.status(400).json({
+        error: 'No active OTP found for this mobile number. Please request a new OTP.',
+        code: 'OTP_NOT_FOUND',
+      });
+      return;
+    }
+    if (Date.now() > challenge.expiresAt) {
+      phoneOtpStore.delete(phone);
+      res.status(400).json({
+        error: 'OTP has expired. Please request a fresh code.',
+        code: 'OTP_EXPIRED',
+      });
+      return;
+    }
+    if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
+      phoneOtpStore.delete(phone);
+      res.status(429).json({
+        error: 'Maximum OTP verification attempts exceeded. Please request a new OTP.',
+        code: 'OTP_MAX_ATTEMPTS',
+      });
+      return;
+    }
+    challenge.attempts += 1;
+  }
+
   if (!challenge) {
     res.status(400).json({
       error: 'No active OTP found for this mobile number. Please request a new OTP.',
@@ -2404,27 +2588,6 @@ app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response
     return;
   }
 
-  if (Date.now() > challenge.expiresAt) {
-    phoneOtpStore.delete(phone);
-    await deletePhoneOtpChallengeFromFirestoreAsync(phone).catch(() => {});
-    res.status(400).json({
-      error: 'OTP has expired. Please request a fresh code.',
-      code: 'OTP_EXPIRED',
-    });
-    return;
-  }
-
-  if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
-    phoneOtpStore.delete(phone);
-    await deletePhoneOtpChallengeFromFirestoreAsync(phone).catch(() => {});
-    res.status(429).json({
-      error: 'Maximum OTP verification attempts exceeded. Please request a new OTP.',
-      code: 'OTP_MAX_ATTEMPTS',
-    });
-    return;
-  }
-
-  challenge.attempts += 1;
   phoneOtpStore.set(phone, challenge);
   const computed = Buffer.from(hashOtpCode(otp, challenge.salt), 'hex');
   const expected = Buffer.from(challenge.otpHash, 'hex');
@@ -2432,7 +2595,9 @@ app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response
     computed.length === expected.length && crypto.timingSafeEqual(computed, expected);
 
   if (!isValid) {
-    await savePhoneOtpChallengeToFirestoreAsync(challenge).catch(() => {});
+    if (!firestoreAttempt) {
+      await savePhoneOtpChallengeToFirestoreAsync(challenge).catch(() => {});
+    }
     recordSecurityAudit({
       actorUserId: null,
       actorRole: 'guest',
@@ -2454,7 +2619,9 @@ app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response
   await deletePhoneOtpChallengeFromFirestoreAsync(phone).catch(() => {});
   const nowIso = new Date().toISOString();
   let user = usersStore.find(
-    (u) => (u.phone || '').replace(/\D/g, '').slice(-10) === phone
+    (u) =>
+      u.phoneVerified === true &&
+      (u.phone || '').replace(/\D/g, '').slice(-10) === phone
   );
 
   if (!user) {
@@ -2467,9 +2634,10 @@ app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response
       name: sanitizeText(name || `वाचक (${phone.slice(-4)})`, 120),
       email: (email || `phone.${phone}@users.akathpublication.in`).toLowerCase(),
       phone,
+      phoneVerified: true,
       role: 'reader',
       accountStatus: 'active',
-      emailVerified: Boolean(email),
+      emailVerified: false,
       wishlistBookIds: [],
       personalReadingList: [],
       notificationPreferences: {
@@ -2485,6 +2653,13 @@ app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response
     };
     usersStore.unshift(user);
   } else {
+    if (user.role === 'admin' && process.env.ALLOW_ADMIN_PHONE_LOGIN !== 'true') {
+      res.status(403).json({
+        error: 'Phone OTP sign-in is not enabled for administrator accounts.',
+        code: 'PHONE_LOGIN_DISABLED',
+      });
+      return;
+    }
     if (user.accountStatus !== 'active') {
       res.status(403).json({
         error: 'Your account is currently suspended or deactivated.',
@@ -2493,6 +2668,7 @@ app.post('/api/auth/otp/verify', async (req: AuthenticatedRequest, res: Response
       return;
     }
     user.phone = phone;
+    user.phoneVerified = true;
     if (name && !user.name) user.name = sanitizeText(name, 120);
     user.updatedAt = nowIso;
     if (guestCart.length > 0) {
@@ -2550,22 +2726,45 @@ app.post('/api/auth/phone-firebase', async (req: AuthenticatedRequest, res: Resp
   }
 
   const { idToken, phone, name, guestCart = [] } = parsed.data;
-  // Verify Firebase ID token via Firebase Auth REST lookup using configured project API key
+  // Verify Firebase ID token cryptographically and bind strictly to verified phone claim
   const verifiedIdentity = await verifyFirebaseGoogleIdentity({
     idToken,
-    email: `phone.${phone}@users.akathpublication.in`,
     name: name || `वाचक (${phone.slice(-4)})`,
-    emailVerified: true,
   });
 
-  if (!verifiedIdentity) {
-    res.status(401).json({ error: 'Firebase phone ID token verification failed.' });
+  const isPhoneProvider =
+    verifiedIdentity?.signInProvider === 'phone' ||
+    (!verifiedIdentity?.signInProvider &&
+      Array.isArray(verifiedIdentity?.providerIds) &&
+      verifiedIdentity.providerIds.includes('phone'));
+
+  if (
+    !verifiedIdentity ||
+    !isPhoneProvider ||
+    !verifiedIdentity.phoneNumber ||
+    verifiedIdentity.phoneNumber !== phone
+  ) {
+    recordSecurityAudit({
+      actorUserId: null,
+      actorRole: 'guest',
+      ipAddress: ip,
+      action: 'AUTH_PHONE_FIREBASE_FAILED',
+      targetType: 'user',
+      outcome: 'failure',
+      details: 'Firebase phone token failed provider or phone number binding check.',
+    });
+    res.status(401).json({
+      error: 'Firebase phone ID token verification failed or does not match phone number.',
+      code: 'PHONE_IDENTITY_MISMATCH',
+    });
     return;
   }
 
   const nowIso = new Date().toISOString();
   let user = usersStore.find(
-    (u) => (u.phone || '').replace(/\D/g, '').slice(-10) === phone
+    (u) =>
+      u.phoneVerified === true &&
+      (u.phone || '').replace(/\D/g, '').slice(-10) === verifiedIdentity.phoneNumber
   );
 
   if (!user) {
@@ -2579,6 +2778,7 @@ app.post('/api/auth/phone-firebase', async (req: AuthenticatedRequest, res: Resp
       name: sanitizeText(name || `वाचक (${phone.slice(-4)})`, 120),
       email: `phone.${phone}@users.akathpublication.in`,
       phone,
+      phoneVerified: true,
       role: 'reader',
       accountStatus: 'active',
       emailVerified: false,
@@ -2597,7 +2797,22 @@ app.post('/api/auth/phone-firebase', async (req: AuthenticatedRequest, res: Resp
     };
     usersStore.unshift(user);
   } else {
-    user.phone = phone;
+    if (user.role === 'admin' && process.env.ALLOW_ADMIN_PHONE_LOGIN !== 'true') {
+      res.status(403).json({
+        error: 'Firebase phone sign-in is not enabled for administrator accounts.',
+        code: 'PHONE_LOGIN_DISABLED',
+      });
+      return;
+    }
+    if (user.accountStatus !== 'active') {
+      res.status(403).json({
+        error: 'Your account is currently suspended or deactivated.',
+        code: 'ACCOUNT_INACTIVE',
+      });
+      return;
+    }
+    user.phone = verifiedIdentity.phoneNumber;
+    user.phoneVerified = true;
     user.updatedAt = nowIso;
     if (guestCart.length > 0) {
       user.savedCart = mergeCartItems(user.savedCart, guestCart, (bookId) => {
@@ -2645,16 +2860,20 @@ app.post(
       user: toPublicUserProfile(user),
       addresses: userAddresses,
       syncStats,
-      databaseStatus: getDatabaseStatusSummary(),
+      ...(user.role === 'admin' ? { databaseStatus: getDatabaseStatusSummary() } : {}),
     });
   }
 );
 
-app.get('/api/db/status', async (req: Request, res: Response) => {
-  const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
-  const summary = await getDatabaseStatusSummaryAsync(forceRefresh);
-  res.json(summary);
-});
+app.get(
+  '/api/db/status',
+  requirePermission('admin:dashboard'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
+    const summary = await getDatabaseStatusSummaryAsync(forceRefresh);
+    res.json(summary);
+  }
+);
 
 app.post(
   '/api/admin/migrate-to-firestore',
@@ -2686,9 +2905,33 @@ app.post(
 // PUBLIC CATALOGUE & EDITORIAL API
 // ============================================================================
 
+function toPublicCatalogBook(book: BookRecord) {
+  const { ownerUserId: _owner, moderationFeedback: _fb, ...rest } = book;
+  return rest;
+}
+
+function toPublicReview(review: BookReviewRecord, viewerUserId?: string) {
+  const { userId, ...rest } = review;
+  return {
+    ...rest,
+    ...(viewerUserId ? { isOwner: userId === viewerUserId } : {}),
+  };
+}
+
+function toPublicSiteConfig(cfg: typeof siteConfigStore.published) {
+  const { updatedBy: _updatedBy, history: _history, ...rest } =
+    (cfg || {}) as typeof siteConfigStore.published & {
+      updatedBy?: unknown;
+      history?: unknown;
+    };
+  return rest;
+}
+
 app.get('/api/bootstrap', (_req, res) => {
-  // Public catalog strictly exposes only published books
-  const publicBooks = booksStore.filter((b) => isBookPubliclyVisible(b));
+  // Public catalog strictly exposes only published books without internal moderation fields
+  const publicBooks = booksStore
+    .filter((b) => isBookPubliclyVisible(b))
+    .map(toPublicCatalogBook);
   const publicAuthors = authorsStore.filter(
     (a) => a.publicProfileStatus === 'published'
   );
@@ -2698,7 +2941,9 @@ app.get('/api/bootstrap', (_req, res) => {
   const publicExcerpts = excerptsStore.filter(
     (e) => e.approvalStatus === 'approved'
   );
-  const publicReviews = reviewsStore.filter((r) => r.status === 'published');
+  const publicReviews = reviewsStore
+    .filter((r) => r.status === 'published')
+    .map((r) => toPublicReview(r));
 
   res.json({
     books: publicBooks,
@@ -2707,9 +2952,8 @@ app.get('/api/bootstrap', (_req, res) => {
     excerpts: publicExcerpts,
     readingLists: readingListsStore,
     reviews: publicReviews,
-    siteConfig: siteConfigStore.published,
+    siteConfig: toPublicSiteConfig(siteConfigStore.published),
     promotions: promotionsStore.filter((p) => p.active),
-    auditSummary: TECHNICAL_AUDIT_SUMMARY,
   });
 });
 
@@ -2756,7 +3000,7 @@ app.get('/api/search', (req, res) => {
 
   res.json({
     query: rawQuery,
-    books: matchedBooks,
+    books: matchedBooks.map(toPublicCatalogBook),
     authors: matchedAuthors,
     articles: matchedArticles,
   });
@@ -2766,18 +3010,16 @@ app.get('/api/books/:id', (req: AuthenticatedRequest, res: Response) => {
   const book = booksStore.find(
     (b) => b.id === req.params.id || b.slug === req.params.id
   );
-  if (!book) {
+  const userProfile = req.authUser ? toPublicUserProfile(req.authUser) : null;
+  // Return 404 (not 403) for unpublished drafts to prevent existence enumeration
+  if (!book || !canUserViewBook(userProfile, book)) {
     res.status(404).json({ error: 'Book not found.' });
     return;
   }
-  const userProfile = req.authUser ? toPublicUserProfile(req.authUser) : null;
-  if (!canUserViewBook(userProfile, book)) {
-    res.status(403).json({
-      error: 'This unpublished book draft is private to its author and editors.',
-    });
-    return;
-  }
-  res.json({ book });
+  const canSeeInternal =
+    userProfile &&
+    (userProfile.role === 'admin' || book.ownerUserId === userProfile.id);
+  res.json({ book: canSeeInternal ? book : toPublicCatalogBook(book) });
 });
 
 // Reader reaction on First Page Excerpts (non-gamified editorial signal)
@@ -2818,17 +3060,18 @@ app.post('/api/excerpts/:id/react', (req, res) => {
 // BOOK REVIEWS API (PUBLIC READ, AUTHENTICATED READER WRITE WITH OWNERSHIP)
 // ============================================================================
 
-app.get('/api/books/:bookId/reviews', (req, res) => {
+app.get('/api/books/:bookId/reviews', (req: AuthenticatedRequest, res: Response) => {
   const book = booksStore.find(
     (b) => b.id === req.params.bookId || b.slug === req.params.bookId
   );
-  if (!book) {
+  const userProfile = req.authUser ? toPublicUserProfile(req.authUser) : null;
+  if (!book || !canUserViewBook(userProfile, book)) {
     res.status(404).json({ error: 'Book not found.' });
     return;
   }
-  const bookReviews = reviewsStore.filter(
-    (r) => r.bookId === book.id && r.status === 'published'
-  );
+  const bookReviews = reviewsStore
+    .filter((r) => r.bookId === book.id && r.status === 'published')
+    .map((r) => toPublicReview(r, userProfile?.id));
   res.json({ reviews: bookReviews });
 });
 
@@ -2939,7 +3182,7 @@ app.patch(
 app.delete(
   '/api/reviews/:id',
   requirePermission('reviews:write'),
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     const user = req.authUser!;
     const idx = reviewsStore.findIndex((r) => r.id === req.params.id);
     if (idx === -1) {
@@ -2966,6 +3209,15 @@ app.delete(
       return;
     }
 
+    if (getAdminFirestore()) {
+      try {
+        await deleteFirestoreDocumentAsync('reviews', review.id);
+      } catch (err) {
+        console.error('[Akath] Failed to delete review in Firestore:', err);
+        res.status(503).json({ error: 'Failed to delete review from database.' });
+        return;
+      }
+    }
     reviewsStore.splice(idx, 1);
     res.json({ ok: true });
   }
@@ -3051,7 +3303,27 @@ app.patch(
         res.status(400).json({ error: pCheck.error });
         return;
       }
-      user.phone = pCheck.normalizedValue;
+      const nextPhone = pCheck.normalizedValue;
+      const currentPhone = (user.phone || '').replace(/\D/g, '').slice(-10);
+      if (nextPhone !== currentPhone) {
+        const phoneInUse = usersStore.some(
+          (u) =>
+            u.id !== user.id &&
+            (u.phone || '').replace(/\D/g, '').slice(-10) === nextPhone
+        );
+        if (phoneInUse) {
+          res.status(409).json({
+            error:
+              lang === 'mr'
+                ? 'हा मोबाईल क्रमांक आधीच दुसऱ्या खात्याशी जोडलेला आहे.'
+                : 'This mobile number is already associated with another account.',
+            code: 'PHONE_ALREADY_IN_USE',
+          });
+          return;
+        }
+        user.phone = nextPhone;
+        user.phoneVerified = false;
+      }
     }
 
     if (typeof req.body?.city === 'string') {
@@ -3182,7 +3454,7 @@ app.post(
 app.delete(
   '/api/account/addresses/:id',
   requirePermission('account:addresses'),
-  (req: AuthenticatedRequest, res: Response) => {
+  async (req: AuthenticatedRequest, res: Response) => {
     const user = req.authUser!;
     const idx = addressesStore.findIndex((a) => a.id === req.params.id);
     if (idx === -1) {
@@ -3209,6 +3481,15 @@ app.delete(
       return;
     }
 
+    if (getAdminFirestore()) {
+      try {
+        await deleteFirestoreDocumentAsync('addresses', addr.id);
+      } catch (err) {
+        console.error('[Akath] Failed to delete address in Firestore:', err);
+        res.status(503).json({ error: 'Failed to delete address from database.' });
+        return;
+      }
+    }
     addressesStore.splice(idx, 1);
     res.json({ ok: true });
   }
@@ -3319,6 +3600,11 @@ app.post(
   '/api/account/orders/link',
   requirePermission('account:orders'),
   (req: AuthenticatedRequest, res: Response) => {
+    const ip = req.ip || '127.0.0.1';
+    if (!checkRateLimit(ip, 'order_link', 15, 60_000)) {
+      res.status(429).json({ error: 'Too many order link attempts. Please wait a minute.' });
+      return;
+    }
     const user = req.authUser!;
     const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
     const orderNumber = sanitizeText(req.body?.orderNumber, 40).toUpperCase();
@@ -3753,7 +4039,7 @@ app.patch(
     if (!authorProfile) {
       const slug = `author-${user.id.slice(-6)}`;
       authorProfile = {
-        id: `author-${Date.now()}`,
+        id: `author-${Date.now()}-${generateOpaqueToken(4)}`,
         slug,
         name: sanitizeText(req.body?.name, 120) || user.name,
         transliteratedName:
@@ -3838,8 +4124,14 @@ app.post(
     const editorialContext =
       sanitizeText(req.body?.editorialContext, 1500) ||
       'अकथ प्रकाशन लेखक मसुदा.';
-    const price = Math.max(50, Math.floor(Number(req.body?.price) || 280));
-    const pageCount = Math.max(32, Math.floor(Number(req.body?.pageCount) || 160));
+    const rawPrice = req.body?.price !== undefined ? Number(req.body.price) : 280;
+    const rawPages = req.body?.pageCount !== undefined ? Number(req.body.pageCount) : 160;
+    const price = Number.isFinite(rawPrice)
+      ? Math.min(1_000_000, Math.max(50, Math.floor(rawPrice)))
+      : 280;
+    const pageCount = Number.isFinite(rawPages)
+      ? Math.min(10_000, Math.max(32, Math.floor(rawPages)))
+      : 160;
     const format =
       sanitizeText(req.body?.format, 100) ||
       'पेपरबॅक (क्रीम आर्चिव्हल पेपर)';
@@ -3868,13 +4160,22 @@ app.post(
       .replace(/^-|-$/g, '');
     const slug = `${slugBase || 'akath-draft'}-${Date.now().toString().slice(-4)}`;
 
+    if (!user.linkedAuthorId && user.role !== 'admin') {
+      res.status(403).json({
+        error:
+          'Your author profile must be linked and approved by an editor before creating book drafts.',
+        code: 'AUTHOR_PROFILE_REQUIRED',
+      });
+      return;
+    }
+
     const newBook: BookRecord = {
       id: `book-draft-${Date.now()}-${generateOpaqueToken(2)}`,
       slug,
       title,
       subtitle: subtitle || undefined,
       transliteratedTitle,
-      authorId: user.linkedAuthorId || 'author-g-k-ainapure',
+      authorId: user.linkedAuthorId || user.id,
       contributorIds: [],
       category,
       categorySlug: categorySlugMap[category] || 'novel',
@@ -3889,7 +4190,9 @@ app.post(
       format,
       price,
       currency: 'INR',
-      stock: Math.max(0, Math.floor(Number(req.body?.stock) || 25)),
+      stock: Number.isFinite(Number(req.body?.stock))
+        ? Math.min(100_000, Math.max(0, Math.floor(Number(req.body?.stock))))
+        : 25,
       availability: 'forthcoming',
       shippingNote: 'संपादकीय मंजुरीनंतर वितरणासाठी उपलब्ध.',
       description,
@@ -3999,13 +4302,20 @@ app.patch(
       book.category = sanitizeText(req.body.category, 80);
     }
     if (req.body?.price !== undefined) {
-      book.price = Math.max(50, Math.floor(Number(req.body.price) || book.price));
+      const parsedPrice = Number(req.body.price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 50 || parsedPrice > 1_000_000) {
+        res.status(400).json({ error: 'Invalid book price.' });
+        return;
+      }
+      book.price = Math.floor(parsedPrice);
     }
     if (req.body?.pageCount !== undefined) {
-      book.pageCount = Math.max(
-        32,
-        Math.floor(Number(req.body.pageCount) || book.pageCount || 160)
-      );
+      const parsedPages = Number(req.body.pageCount);
+      if (!Number.isFinite(parsedPages) || parsedPages < 32 || parsedPages > 10_000) {
+        res.status(400).json({ error: 'Invalid pageCount.' });
+        return;
+      }
+      book.pageCount = Math.floor(parsedPages);
     }
 
     res.json({ book });
@@ -4095,7 +4405,13 @@ app.post(
 app.post('/api/cart/quote', (req: AuthenticatedRequest, res: Response) => {
   const items = Array.isArray(req.body?.items) ? req.body.items : [];
   const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
-  if (req.authUser) {
+  const csrfHeader = req.headers['x-csrf-token'];
+  const canMutateSavedCart =
+    !req.authViaCookie ||
+    (Boolean(req.authSession) &&
+      typeof csrfHeader === 'string' &&
+      verifyOpaqueTokenConstantTime(csrfHeader, req.authSession!.csrfToken));
+  if (req.authUser && canMutateSavedCart) {
     req.authUser.savedCart = items.filter(
       (i: CartItemInput) =>
         i && typeof i.bookId === 'string' && Number(i.quantity) >= 1
@@ -4106,6 +4422,7 @@ app.post('/api/cart/quote', (req: AuthenticatedRequest, res: Response) => {
 });
 
 app.post('/api/orders', (req: AuthenticatedRequest, res: Response) => {
+  if (!enforceCsrfOnCookieMutation(req, res)) return;
   const ip = req.ip || 'local';
   const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
   if (!checkRateLimit(ip, 'orders', 25)) {
@@ -4239,7 +4556,7 @@ app.post('/api/orders', (req: AuthenticatedRequest, res: Response) => {
   const guestAccessToken = `gtok-${generateOpaqueToken(20)}`;
 
   const newOrder: OrderRecord = {
-    id: `ord-${Date.now()}`,
+    id: `ord-${Date.now()}-${generateOpaqueToken(4)}`,
     orderNumber: `AK-2026-${orderSeq}`,
     idempotencyKey,
     userId: req.authUser?.id,
@@ -4325,11 +4642,24 @@ function redactOrderForResponse(order: OrderRecord): OrderRecord {
     guestAccessToken: undefined,
     customer: {
       ...order.customer,
+      fullName: 'Verified Customer',
       phone: maskPhoneForRedactedOrder(order.customer.phone),
       email: maskEmailForRedactedOrder(order.customer.email),
       addressLine1: `[Redacted — ${order.customer.city}]`,
       addressLine2: undefined,
+      postalCode: '******',
+      orderNotes: undefined,
     },
+    fulfilment: {
+      ...order.fulfilment,
+      trackingNumber: undefined,
+    },
+    auditTrail: order.auditTrail.map((entry) => ({
+      timestamp: entry.timestamp,
+      actor: 'Akath Fulfillment',
+      action: entry.action,
+      note: entry.action.replace(/_/g, ' '),
+    })),
   };
   return cloned;
 }
@@ -4573,29 +4903,42 @@ app.post('/api/webhooks/payment', (req: AuthenticatedRequest, res: Response) => 
     return;
   }
 
-  // Verify webhook amount matches server order total if provided
-  if (
-    req.body?.amount !== undefined &&
-    Number(req.body.amount) !== order.grandTotal
-  ) {
-    recordSecurityAudit({
-      actorUserId: null,
-      actorRole: 'guest',
-      ipAddress: ip,
-      action: 'PAYMENT_WEBHOOK_AMOUNT_MISMATCH',
-      targetType: 'order',
-      targetId: order.id,
-      outcome: 'denied',
-      details: `Webhook amount (${req.body.amount}) did not match order grandTotal (${order.grandTotal}).`,
-    });
+  const rawOutcome = req.body?.outcome;
+  if (rawOutcome !== 'success' && rawOutcome !== 'failed') {
     res.status(400).json({
-      error: 'Webhook payment amount does not match order grandTotal.',
-      code: 'AMOUNT_MISMATCH',
+      error: "Explicit payment outcome ('success' or 'failed') is required.",
+      code: 'INVALID_PAYMENT_OUTCOME',
     });
     return;
   }
+  const outcome: 'success' | 'failed' = rawOutcome;
 
-  const outcome = req.body?.outcome === 'failed' ? 'failed' : 'success';
+  // Verify webhook amount is present, valid, finite, positive, and matches server order total
+  if (outcome === 'success' || req.body?.amount !== undefined) {
+    const webhookAmount = Number(req.body?.amount);
+    if (
+      req.body?.amount === undefined ||
+      !Number.isFinite(webhookAmount) ||
+      webhookAmount <= 0 ||
+      Math.abs(webhookAmount - order.grandTotal) > 0.01
+    ) {
+      recordSecurityAudit({
+        actorUserId: null,
+        actorRole: 'guest',
+        ipAddress: ip,
+        action: 'PAYMENT_WEBHOOK_AMOUNT_MISMATCH',
+        targetType: 'order',
+        targetId: order.id,
+        outcome: 'denied',
+        details: `Webhook amount (${req.body?.amount}) did not match order grandTotal (${order.grandTotal}).`,
+      });
+      res.status(400).json({
+        error: 'Webhook payment amount does not match order grandTotal.',
+        code: 'AMOUNT_MISMATCH',
+      });
+      return;
+    }
+  }
   const result = executeOrderPaymentTransition({
     order,
     outcome,
@@ -4645,9 +4988,7 @@ function verifyOrderCallerOwnership(
     if (order.userId && order.userId === req.authUser.id) return true;
   }
   const providedGuestToken = sanitizeText(
-    guestTokenFromBody ||
-      req.headers['x-guest-access-token'] ||
-      req.query.guestAccessToken,
+    guestTokenFromBody || req.headers['x-guest-access-token'],
     256
   );
   if (
@@ -4661,6 +5002,7 @@ function verifyOrderCallerOwnership(
 }
 
 app.post('/api/payments/create', async (req: AuthenticatedRequest, res: Response) => {
+  if (!enforceCsrfOnCookieMutation(req, res)) return;
   const ip = req.ip || '127.0.0.1';
   if (!checkRateLimit(ip, 'cashfree_payment_create', 25, 60_000)) {
     res.status(429).json({
@@ -4884,6 +5226,7 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
     signature,
     timestamp,
     rawBody,
+    recordReplay: false,
   });
 
   if (!sigCheck.ok) {
@@ -4916,12 +5259,12 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
   const paidAmount = Number(
     req.body?.data?.payment?.payment_amount ??
       req.body?.data?.order?.order_amount ??
-      0
+      NaN
   );
   const paidCurrency = String(
     req.body?.data?.payment?.payment_currency ||
       req.body?.data?.order?.order_currency ||
-      'INR'
+      ''
   ).toUpperCase();
 
   const paymentRec = cashfreePaymentsStore.find((p) => p.cfOrderId === cfOrderId);
@@ -4938,10 +5281,27 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
     return;
   }
 
-  // Validate amount & currency against authoritative server order total
+  const nowIso = new Date().toISOString();
+  const paymentStatusRaw = String(
+    req.body?.data?.payment?.payment_status || ''
+  ).toUpperCase();
+  const isFailed =
+    eventType === 'PAYMENT_FAILED_WEBHOOK' ||
+    eventType === 'PAYMENT_USER_DROPPED_WEBHOOK' ||
+    ['FAILED', 'USER_DROPPED', 'VOID'].includes(paymentStatusRaw);
+  const isSuccess =
+    !isFailed &&
+    ((eventType === 'PAYMENT_SUCCESS_WEBHOOK' &&
+      (!paymentStatusRaw || paymentStatusRaw === 'SUCCESS')) ||
+      (!eventType && paymentStatusRaw === 'SUCCESS'));
+
+  // Strictly validate finite positive amount & INR currency before claiming replay key
   if (
-    paidAmount > 0 &&
-    (Math.abs(paidAmount - order.grandTotal) > 0.01 || paidCurrency !== 'INR')
+    isSuccess &&
+    (!Number.isFinite(paidAmount) ||
+      paidAmount <= 0 ||
+      Math.abs(paidAmount - order.grandTotal) > 0.01 ||
+      paidCurrency !== 'INR')
   ) {
     recordSecurityAudit({
       actorUserId: null,
@@ -4957,22 +5317,76 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
     return;
   }
 
-  const nowIso = new Date().toISOString();
-  const paymentStatusRaw = String(
-    req.body?.data?.payment?.payment_status || ''
-  ).toUpperCase();
-  const isSuccess =
-    eventType === 'PAYMENT_SUCCESS_WEBHOOK' || paymentStatusRaw === 'SUCCESS';
-  const isFailed =
-    eventType === 'PAYMENT_FAILED_WEBHOOK' ||
-    eventType === 'PAYMENT_USER_DROPPED_WEBHOOK' ||
-    ['FAILED', 'USER_DROPPED', 'VOID'].includes(paymentStatusRaw);
+  if (
+    isSuccess &&
+    (order.orderStatus === 'cancelled' ||
+      order.orderStatus === 'refunded' ||
+      order.paymentStatus === 'refunded')
+  ) {
+    recordSecurityAudit({
+      actorUserId: null,
+      actorRole: 'guest',
+      ipAddress: ip,
+      action: 'CASHFREE_WEBHOOK_INVALID_ORDER_STATE',
+      targetType: 'order',
+      targetId: order.id,
+      outcome: 'denied',
+      details: `Rejected late payment success webhook for order in state '${order.orderStatus}' / '${order.paymentStatus}'.`,
+    });
+    res.status(400).json({
+      error: 'Cannot mark a cancelled or refunded order as paid.',
+      code: 'INVALID_ORDER_STATE',
+    });
+    return;
+  }
+
+  // Claim replay key only after signature, order, amount, currency, and state checks pass
+  let distributedClaimed = false;
+  if (sigCheck.eventKey) {
+    if (hasProcessedCashfreeWebhookEvent(sigCheck.eventKey)) {
+      res.status(409).json({
+        error: 'Duplicate Cashfree webhook event replay detected.',
+        code: 'CASHFREE_WEBHOOK_INVALID',
+      });
+      return;
+    }
+    try {
+      const claimed = await claimCashfreeWebhookEventAsync(sigCheck.eventKey);
+      if (claimed === false) {
+        recordSecurityAudit({
+          actorUserId: null,
+          actorRole: 'guest',
+          ipAddress: ip,
+          action: 'CASHFREE_WEBHOOK_REJECTED',
+          targetType: 'order',
+          targetId: order.id,
+          outcome: 'denied',
+          details: 'Duplicate Cashfree webhook replay blocked across serverless instances.',
+        });
+        res.status(409).json({
+          error: 'Duplicate Cashfree webhook event replay detected.',
+          code: 'CASHFREE_WEBHOOK_INVALID',
+        });
+        return;
+      }
+      distributedClaimed = claimed === true;
+    } catch (err) {
+      console.error('[Akath] Distributed webhook replay check failed:', err);
+      if (process.env.VERCEL || getAdminFirestore()) {
+        res.status(503).json({
+          error: 'Payment webhook replay protection temporarily unavailable.',
+          code: 'WEBHOOK_REPLAY_STORE_UNAVAILABLE',
+        });
+        return;
+      }
+    }
+  }
 
   if (isSuccess) {
     const fsLayer = getServerFirestoreLayer();
     if (fsLayer) {
       const eventClaim = await fsLayer.payments.claimWebhookEvent({
-        eventId: cfPaymentId || `${order.id}:${eventType}:${order.updatedAt}`,
+        eventId: cfPaymentId || sigCheck.eventKey || `${order.id}:${eventType}`,
         orderId: order.id,
         eventType,
       });
@@ -5047,10 +5461,25 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
       }
 
       if (fsLayer) {
-        await fsLayer.repos.orders.upsert(order);
-        await persistDatabaseStateAsync();
+        try {
+          await fsLayer.repos.orders.upsert(order);
+          await persistDatabaseStateAsync();
+        } catch (err) {
+          if (distributedClaimed && sigCheck.eventKey) {
+            await releaseCashfreeWebhookEventAsync(sigCheck.eventKey).catch(() => {});
+          }
+          console.error('[Akath] Cashfree webhook persistence failed:', err);
+          res.status(503).json({
+            error: 'Temporary database error while saving payment confirmation.',
+            code: 'WEBHOOK_PERSISTENCE_FAILED',
+          });
+          return;
+        }
       } else {
         persistDatabaseState();
+      }
+      if (sigCheck.eventKey) {
+        markCashfreeWebhookEventProcessed(sigCheck.eventKey);
       }
 
       void dispatchBilingualNotifications({
@@ -5099,6 +5528,10 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
     }
   }
 
+  if (sigCheck.eventKey) {
+    markCashfreeWebhookEventProcessed(sigCheck.eventKey);
+  }
+
   res.status(200).json({
     received: true,
     orderId: order.id,
@@ -5108,6 +5541,7 @@ app.post('/api/payments/webhook/cashfree', async (req: AuthenticatedRequest, res
 });
 
 app.post('/api/payments/:orderId/reconcile', async (req: AuthenticatedRequest, res: Response) => {
+  if (!enforceCsrfOnCookieMutation(req, res)) return;
   const orderId = sanitizeText(req.params.orderId, 128);
   const parsed = cashfreeReconcileSchema.safeParse(req.body || {});
   if (!parsed.success) {
@@ -5137,10 +5571,11 @@ app.post('/api/payments/:orderId/reconcile', async (req: AuthenticatedRequest, r
   const nowIso = new Date().toISOString();
   let remoteStatus = await verifyCashfreeOrderStatusRemote(latest.cfOrderId);
 
-  // In non-production sandbox_simulated mode, support explicit simulation for E2E verification
+  // In explicitly enabled non-production sandbox mode, support simulation for E2E verification
   if (
     latest.mode === 'sandbox_simulated' &&
-    process.env.NODE_ENV !== 'production' &&
+    isDevAuthShortcutsEnabled() &&
+    isSandboxPaymentSimulationEnabled() &&
     parsed.data.simulateOutcome
   ) {
     remoteStatus = {
@@ -5153,6 +5588,41 @@ app.post('/api/payments/:orderId/reconcile', async (req: AuthenticatedRequest, r
       paidAmount: order.grandTotal,
       currency: 'INR',
     };
+  }
+
+  const hasValidRemoteAmount =
+    Number.isFinite(remoteStatus.paidAmount) &&
+    Number(remoteStatus.paidAmount) > 0 &&
+    Math.abs(Number(remoteStatus.paidAmount) - order.grandTotal) <= 0.01 &&
+    String(remoteStatus.currency || '').toUpperCase() === 'INR';
+
+  if (remoteStatus.verified && !hasValidRemoteAmount) {
+    recordSecurityAudit({
+      actorUserId: req.authUser?.id || null,
+      actorEmail: req.authUser?.email,
+      actorRole: req.authUser?.role || 'guest',
+      ipAddress: req.ip || '127.0.0.1',
+      action: 'CASHFREE_RECONCILE_AMOUNT_MISMATCH',
+      targetType: 'order',
+      targetId: order.id,
+      outcome: 'denied',
+      details: `Remote reconcile expected INR ${order.grandTotal}, got ${remoteStatus.currency} ${remoteStatus.paidAmount}.`,
+    });
+    res.status(400).json({ error: 'Remote payment amount or currency mismatch.' });
+    return;
+  }
+
+  if (
+    remoteStatus.verified &&
+    (order.orderStatus === 'cancelled' ||
+      order.orderStatus === 'refunded' ||
+      order.paymentStatus === 'refunded')
+  ) {
+    res.status(400).json({
+      error: 'Cannot reconcile payment success for a cancelled or refunded order.',
+      code: 'INVALID_ORDER_STATE',
+    });
+    return;
   }
 
   if (remoteStatus.verified && order.paymentStatus !== 'verified') {
@@ -5269,7 +5739,15 @@ app.post(
       return;
     }
 
-    const outcome = req.body?.outcome === 'failed' ? 'failed' : 'success';
+    const rawOutcome = req.body?.outcome;
+    if (rawOutcome !== 'success' && rawOutcome !== 'failed') {
+      res.status(400).json({
+        error: "Explicit payment outcome ('success' or 'failed') is required.",
+        code: 'INVALID_PAYMENT_OUTCOME',
+      });
+      return;
+    }
+    const outcome: 'success' | 'failed' = rawOutcome;
     const result = executeOrderPaymentTransition({
       order,
       outcome,
@@ -5460,34 +5938,74 @@ app.post(
       return;
     }
 
-    // Prevent payment amount / total tampering
-    const suppliedAmount = req.body?.amount ?? req.body?.grandTotal;
+    // Bind signed body orderId (when supplied) to URL :id to prevent cross-order signature reuse
+    const bodyOrderId = sanitizeText(
+      req.body?.orderId || req.body?.orderNumber,
+      60
+    );
     if (
-      suppliedAmount !== undefined &&
-      Number(suppliedAmount) !== order.grandTotal
+      bodyOrderId &&
+      bodyOrderId !== order.id &&
+      bodyOrderId.toUpperCase() !== order.orderNumber.toUpperCase()
     ) {
       recordSecurityAudit({
         actorUserId: req.authUser?.id ?? null,
         actorEmail: req.authUser?.email,
         actorRole: req.authUser?.role ?? 'guest',
         ipAddress: ip,
-        action: 'PAYMENT_AMOUNT_TAMPER_BLOCKED',
+        action: 'ORDER_PAYMENT_VERIFY_ORDER_MISMATCH',
         targetType: 'order',
         targetId: order.id,
         outcome: 'denied',
-        details: `Tampered payment amount (${suppliedAmount}) rejected; expected ₹${order.grandTotal}.`,
+        details: `Body orderId '${bodyOrderId}' did not match path order '${order.id}'.`,
       });
       res.status(400).json({
-        error:
-          lang === 'mr'
-            ? 'पेमेंट रक्कम ऑर्डरच्या एकूण रकमेपेक्षा वेगळी आहे.'
-            : 'Payment amount does not match the server-calculated order total.',
-        code: 'PAYMENT_AMOUNT_MISMATCH',
+        error: 'Payment payload orderId does not match target order.',
+        code: 'ORDER_ID_MISMATCH',
       });
       return;
     }
 
-    const outcome = req.body?.outcome === 'failed' ? 'failed' : 'success';
+    // Prevent payment amount / total tampering
+    const suppliedAmount = req.body?.amount ?? req.body?.grandTotal;
+    if (suppliedAmount !== undefined) {
+      const parsedAmount = Number(suppliedAmount);
+      if (
+        !Number.isFinite(parsedAmount) ||
+        parsedAmount <= 0 ||
+        Math.abs(parsedAmount - order.grandTotal) > 0.01
+      ) {
+        recordSecurityAudit({
+          actorUserId: req.authUser?.id ?? null,
+          actorEmail: req.authUser?.email,
+          actorRole: req.authUser?.role ?? 'guest',
+          ipAddress: ip,
+          action: 'PAYMENT_AMOUNT_TAMPER_BLOCKED',
+          targetType: 'order',
+          targetId: order.id,
+          outcome: 'denied',
+          details: `Tampered payment amount (${suppliedAmount}) rejected; expected ₹${order.grandTotal}.`,
+        });
+        res.status(400).json({
+          error:
+            lang === 'mr'
+              ? 'पेमेंट रक्कम ऑर्डरच्या एकूण रकमेपेक्षा वेगळी आहे.'
+              : 'Payment amount does not match the server-calculated order total.',
+          code: 'PAYMENT_AMOUNT_MISMATCH',
+        });
+        return;
+      }
+    }
+
+    const rawOutcome = req.body?.outcome;
+    if (rawOutcome !== 'success' && rawOutcome !== 'failed') {
+      res.status(400).json({
+        error: "Explicit payment outcome ('success' or 'failed') is required.",
+        code: 'INVALID_PAYMENT_OUTCOME',
+      });
+      return;
+    }
+    const outcome: 'success' | 'failed' = rawOutcome;
     const actorLabel = req.authUser?.email || 'payment_gateway_hmac_verified';
 
     const result = executeOrderPaymentTransition({
@@ -5507,6 +6025,14 @@ app.post(
 app.post(
   '/api/orders/:id/checkout-payment',
   (req: AuthenticatedRequest, res: Response) => {
+    if (!isSandboxPaymentSimulationEnabled()) {
+      res.status(403).json({
+        error:
+          'Direct checkout payment confirmation is disabled. Complete payment via verified Cashfree UPI webhook.',
+        code: 'SANDBOX_CHECKOUT_DISABLED',
+      });
+      return;
+    }
     const ip = req.ip || '127.0.0.1';
     const lang: AppLanguage = req.body?.lang === 'en' ? 'en' : 'mr';
 
@@ -5675,6 +6201,7 @@ app.get('/api/orders/lookup', (req: Request, res: Response) => {
     ? phoneLookup.normalizedValue
     : rawContact.replace(/\D/g, '');
 
+  let matchedByGuestToken = false;
   const order = ordersStore.find((o) => {
     if (o.orderNumber.toUpperCase() !== orderNumber) return false;
     if (
@@ -5682,6 +6209,7 @@ app.get('/api/orders/lookup', (req: Request, res: Response) => {
       o.guestAccessToken &&
       verifyOpaqueTokenConstantTime(guestToken, o.guestAccessToken)
     ) {
+      matchedByGuestToken = true;
       return true;
     }
     if (!rawContact) return false;
@@ -5701,8 +6229,17 @@ app.get('/api/orders/lookup', (req: Request, res: Response) => {
     return;
   }
 
-  res.json({ order: redactOrderForResponse(order) });
+  res.json({
+    order: matchedByGuestToken ? orderWithoutGuestToken(order) : redactOrderForResponse(order),
+  });
 });
+
+function orderWithoutGuestToken(order: OrderRecord): OrderRecord {
+  return {
+    ...order,
+    guestAccessToken: undefined,
+  };
+}
 
 // PII-Redacted Public Manuscript Editorial Status Lookup
 app.get('/api/manuscripts/track/:refCode', (req: Request, res: Response) => {
@@ -5881,7 +6418,7 @@ app.post('/api/manuscripts', (req, res) => {
 
   const refNum = 205 + manuscriptsStore.length;
   const submission: ManuscriptSubmission = {
-    id: `ms-${Date.now()}`,
+    id: `ms-${Date.now()}-${generateOpaqueToken(4)}`,
     referenceCode: `AK-MS-2026-${refNum}`,
     submittedAt: new Date().toISOString(),
     authorName,
@@ -5969,18 +6506,19 @@ app.post('/api/newsletter/subscribe', (req, res) => {
     existing.status = 'active';
     existing.preferredTopics = preferredTopics;
     if (name) existing.name = name;
-    res.json({
-      subscriber: existing,
+    // Uniform response without exposing existing subscriber record or unsubscribeToken
+    res.status(200).json({
+      ok: true,
       message:
         lang === 'mr'
-          ? 'तुमची अकथ वाचनपत्रिका नोंदणी अद्ययावत करण्यात आली आहे.'
-          : 'Your Akath literary newsletter subscription has been updated.',
+          ? 'तुमची अकथ वाचनपत्रिका नोंदणी यशस्वीरित्या अद्ययावत झाली आहे.'
+          : 'Your Akath literary newsletter subscription request has been processed.',
     });
     return;
   }
 
   const subscriber: NewsletterSubscriber = {
-    id: `sub-${Date.now()}`,
+    id: `sub-${Date.now()}-${generateOpaqueToken(4)}`,
     email: normalizedEmail,
     name: name || undefined,
     preferredTopics,
@@ -5988,7 +6526,7 @@ app.post('/api/newsletter/subscribe', (req, res) => {
     subscriptionSource,
     subscribedAt: new Date().toISOString(),
     status: 'active',
-    unsubscribeToken: `unsub-akath-${Math.random().toString(36).slice(2, 10)}`,
+    unsubscribeToken: `unsub-akath-${generateOpaqueToken(16)}`,
   };
 
   subscribersStore.unshift(subscriber);
@@ -5997,7 +6535,7 @@ app.post('/api/newsletter/subscribe', (req, res) => {
   });
 
   res.status(201).json({
-    subscriber,
+    ok: true,
     message:
       lang === 'mr'
         ? 'अकथ वाचनपत्रिकेत तुमचे स्वागत आहे! दर पंधरवड्याला निवडक मराठी वाचन तुमच्या ईमेलवर येईल.'
@@ -6103,7 +6641,7 @@ app.post('/api/contact', (req, res) => {
   }
 
   const inquiry: ContactInquiry = {
-    id: `inq-${Date.now()}`,
+    id: `inq-${Date.now()}-${generateOpaqueToken(4)}`,
     submittedAt: new Date().toISOString(),
     name,
     role,
@@ -6139,9 +6677,12 @@ app.get(
       articles: articlesStore,
       excerpts: excerptsStore,
       readingLists: readingListsStore,
-      orders: ordersStore,
+      orders: ordersStore.map(orderWithoutGuestToken),
       manuscripts: manuscriptsStore,
-      subscribers: subscribersStore,
+      subscribers: subscribersStore.map((sub) => ({
+        ...sub,
+        unsubscribeToken: undefined,
+      })),
       inquiries: inquiriesStore,
       users: usersStore.map(toPublicUserProfile),
       authorApplications: authorApplicationsStore,
@@ -6152,7 +6693,15 @@ app.get(
       promotions: promotionsStore,
       siteConfig: siteConfigStore.published,
       adminNotifications: adminNotificationsStore,
-      notificationsOutbox: notificationsOutboxStore.slice(0, 100),
+      notificationsOutbox: notificationsOutboxStore.slice(0, 100).map((n) => ({
+        ...n,
+        recipientEmail: n.recipientEmail
+          ? maskEmailForRedactedOrder(n.recipientEmail)
+          : undefined,
+        recipientPhone: n.recipientPhone
+          ? maskPhoneForRedactedOrder(n.recipientPhone)
+          : undefined,
+      })),
       inventoryTransactions: inventoryTransactionsLedger.slice(0, 120),
       lowStockBooks: getLowStockBooks(booksStore),
       schemaMigrations: SCHEMA_MIGRATIONS,
@@ -6255,6 +6804,13 @@ app.patch(
       return;
     }
 
+    if (targetUser.id === admin.id) {
+      res.status(400).json({
+        error: 'Administrators cannot change their own role via user management.',
+      });
+      return;
+    }
+
     const nextRole = req.body?.role as 'reader' | 'author';
     if (!['reader', 'author'].includes(nextRole)) {
       res.status(400).json({
@@ -6267,11 +6823,14 @@ app.patch(
     const prevRole = targetUser.role;
     targetUser.role = nextRole;
     targetUser.updatedAt = new Date().toISOString();
+    if (prevRole !== nextRole) {
+      invalidateUserSessions(targetUser.id);
+    }
 
     if (nextRole === 'author' && !targetUser.linkedAuthorId) {
       const newAuthor: AuthorRecord = {
-        id: `author-${Date.now()}`,
-        slug: `author-${targetUser.id.slice(-6)}`,
+        id: `author-${Date.now()}-${generateOpaqueToken(4)}`,
+        slug: `author-${targetUser.id.slice(-6)}-${generateOpaqueToken(2)}`,
         name: targetUser.name,
         transliteratedName: targetUser.name,
         literaryRole: 'लेखक व निबंधकार',
@@ -6348,8 +6907,8 @@ app.post(
       );
       if (!authorProfile) {
         authorProfile = {
-          id: `author-${Date.now()}`,
-          slug: `author-${applicantUser.id.slice(-6)}`,
+          id: `author-${Date.now()}-${generateOpaqueToken(4)}`,
+          slug: `author-${applicantUser.id.slice(-6)}-${generateOpaqueToken(2)}`,
           name: application.penName || applicantUser.name,
           transliteratedName: application.penName || applicantUser.name,
           literaryRole: application.literaryRole,
@@ -6462,10 +7021,26 @@ app.patch(
       return;
     }
 
-    const newStatus = req.body?.orderStatus as OrderStatus;
+    const allowedOrderStatuses: readonly OrderStatus[] = [
+      'pending_payment',
+      'payment_verified',
+      'processing_fulfilment',
+      'shipped',
+      'delivered',
+      'cancelled',
+      'returned',
+      'refunded',
+      'payment_failed',
+    ];
+    const newStatus = req.body?.orderStatus as OrderStatus | undefined;
+    if (newStatus !== undefined && !allowedOrderStatuses.includes(newStatus)) {
+      res.status(400).json({ error: 'Invalid orderStatus.' });
+      return;
+    }
+    const statusLabel = newStatus || order.orderStatus;
     const note =
       sanitizeText(req.body?.note, 250) ||
-      `स्थिती '${newStatus}' मध्ये बदलली.`;
+      `स्थिती '${statusLabel}' मध्ये बदलली.`;
     const courierPartner = sanitizeText(req.body?.courierPartner, 80);
     const trackingNumber = sanitizeText(req.body?.trackingNumber, 80);
 
@@ -6485,7 +7060,7 @@ app.patch(
     order.auditTrail.push({
       timestamp: order.updatedAt,
       actor: admin.email,
-      action: `STATUS_${newStatus.toUpperCase()}`,
+      action: `STATUS_${statusLabel.toUpperCase()}`,
       note,
     });
 
@@ -6494,11 +7069,11 @@ app.patch(
       actorEmail: admin.email,
       actorRole: admin.role,
       ipAddress: req.ip || '127.0.0.1',
-      action: `ORDER_STATUS_UPDATED:${newStatus.toUpperCase()}`,
+      action: `ORDER_STATUS_UPDATED:${statusLabel.toUpperCase()}`,
       targetType: 'order',
       targetId: order.id,
       outcome: 'success',
-      details: `Order '${order.orderNumber}' updated to '${newStatus}'.`,
+      details: `Order '${order.orderNumber}' updated to '${statusLabel}'.`,
     });
 
     if (newStatus === 'shipped') {
@@ -6545,11 +7120,14 @@ app.patch(
       return;
     }
 
-    const newStock = Math.max(0, Math.floor(Number(req.body?.stock) || 0));
-    const newPrice = Math.max(
-      50,
-      Math.floor(Number(req.body?.price) || book.price)
-    );
+    const rawStock = Number(req.body?.stock);
+    const rawPrice = req.body?.price !== undefined ? Number(req.body.price) : book.price;
+    if (!Number.isFinite(rawStock) || rawStock < 0 || !Number.isFinite(rawPrice) || rawPrice < 50) {
+      res.status(400).json({ error: 'Invalid stock or price value.' });
+      return;
+    }
+    const newStock = Math.min(1_000_000, Math.floor(rawStock));
+    const newPrice = Math.min(1_000_000, Math.floor(rawPrice));
 
     const prevStock = book.stock;
     const stockDelta = newStock - prevStock;
@@ -6598,12 +7176,23 @@ app.patch(
       return;
     }
 
+    const allowedWorkflowStatuses: readonly EditorialArticle['workflowStatus'][] = [
+      'draft',
+      'editorial_review',
+      'revision',
+      'approved',
+      'scheduled',
+      'published',
+      'archived',
+    ];
     const workflowStatus =
-      req.body?.workflowStatus as EditorialArticle['workflowStatus'];
-    if (workflowStatus) {
-      article.workflowStatus = workflowStatus;
-      article.updatedAt = new Date().toISOString().slice(0, 10);
+      req.body?.workflowStatus as EditorialArticle['workflowStatus'] | undefined;
+    if (!workflowStatus || !allowedWorkflowStatuses.includes(workflowStatus)) {
+      res.status(400).json({ error: 'Invalid workflowStatus.' });
+      return;
     }
+    article.workflowStatus = workflowStatus;
+    article.updatedAt = new Date().toISOString().slice(0, 10);
 
     res.json({ article });
   }
@@ -6619,8 +7208,18 @@ app.patch(
       return;
     }
 
+    const allowedReviewStatuses: readonly ManuscriptSubmission['reviewStatus'][] = [
+      'received',
+      'initial_reading',
+      'editorial_committee',
+      'response_sent',
+    ];
     const reviewStatus =
-      req.body?.reviewStatus as ManuscriptSubmission['reviewStatus'];
+      req.body?.reviewStatus as ManuscriptSubmission['reviewStatus'] | undefined;
+    if (reviewStatus !== undefined && !allowedReviewStatuses.includes(reviewStatus)) {
+      res.status(400).json({ error: 'Invalid reviewStatus.' });
+      return;
+    }
     const editorialInternalNote = sanitizeText(
       req.body?.editorialInternalNote,
       400
@@ -6823,12 +7422,34 @@ app.post(
     const publisher =
       sanitizeText(req.body?.publisher, 120) || 'अकथ प्रकाशन, नांदेड व पुणे';
     const edition = sanitizeText(req.body?.edition, 80) || 'पहिली आवृत्ती (२०२६)';
-    const price = Math.max(50, Math.floor(Number(req.body?.price) || 250));
-    const listPrice = req.body?.listPrice
-      ? Math.max(price, Math.floor(Number(req.body.listPrice)))
-      : undefined;
-    const stock = Math.max(0, Math.floor(Number(req.body?.stock) ?? 20));
-    const pageCount = Math.max(32, Math.floor(Number(req.body?.pageCount) || 160));
+    const rawPrice = Number(req.body?.price ?? 250);
+    const rawListPrice =
+      req.body?.listPrice !== undefined ? Number(req.body.listPrice) : undefined;
+    const rawStock = Number(req.body?.stock ?? 20);
+    const rawPages = Number(req.body?.pageCount ?? 160);
+    if (
+      !Number.isFinite(rawPrice) ||
+      rawPrice < 50 ||
+      rawPrice > 1_000_000 ||
+      (rawListPrice !== undefined &&
+        (!Number.isFinite(rawListPrice) || rawListPrice < 0 || rawListPrice > 1_000_000)) ||
+      !Number.isFinite(rawStock) ||
+      rawStock < 0 ||
+      rawStock > 1_000_000 ||
+      !Number.isFinite(rawPages) ||
+      rawPages < 32 ||
+      rawPages > 10_000
+    ) {
+      res.status(400).json({ error: 'Invalid numeric bounds for book price, stock, or pageCount.' });
+      return;
+    }
+    const price = Math.floor(rawPrice);
+    const listPrice =
+      rawListPrice !== undefined && rawListPrice > 0
+        ? Math.max(price, Math.floor(rawListPrice))
+        : undefined;
+    const stock = Math.floor(rawStock);
+    const pageCount = Math.floor(rawPages);
     const authorId =
       sanitizeText(req.body?.authorId, 80) ||
       authorsStore[0]?.id ||
@@ -6919,7 +7540,7 @@ app.post(
 
     if (stock > 0) {
       inventoryMovementsStore.unshift({
-        id: `inv-${Date.now()}`,
+        id: `inv-${Date.now()}-${generateOpaqueToken(4)}`,
         timestamp: new Date().toISOString(),
         bookId: newBook.id,
         bookTitle: newBook.title,
@@ -6979,17 +7600,42 @@ app.patch(
       book.edition = sanitizeText(req.body.edition, 80);
     }
     if (req.body?.price !== undefined) {
-      book.price = Math.max(50, Math.floor(Number(req.body.price) || book.price));
+      const parsedPrice = Number(req.body.price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice < 50 || parsedPrice > 1_000_000) {
+        res.status(400).json({ error: 'Invalid book price.' });
+        return;
+      }
+      book.price = Math.floor(parsedPrice);
     }
     if (req.body?.listPrice !== undefined) {
-      book.listPrice = req.body.listPrice
-        ? Math.max(book.price, Math.floor(Number(req.body.listPrice)))
-        : undefined;
+      if (!req.body.listPrice) {
+        book.listPrice = undefined;
+      } else {
+        const parsedList = Number(req.body.listPrice);
+        if (!Number.isFinite(parsedList) || parsedList < 0 || parsedList > 1_000_000) {
+          res.status(400).json({ error: 'Invalid listPrice.' });
+          return;
+        }
+        book.listPrice = Math.max(book.price, Math.floor(parsedList));
+      }
     }
     if (typeof req.body?.isFeatured === 'boolean') {
       book.isFeatured = req.body.isFeatured;
     }
-    if (req.body?.publicationStatus) {
+    if (req.body?.publicationStatus !== undefined) {
+      const allowedBookStatuses: readonly BookPublicationStatus[] = [
+        'draft',
+        'submitted_for_review',
+        'revision_requested',
+        'approved',
+        'published',
+        'unpublished',
+        'archived',
+      ];
+      if (!allowedBookStatuses.includes(req.body.publicationStatus)) {
+        res.status(400).json({ error: 'Invalid publicationStatus.' });
+        return;
+      }
       book.publicationStatus = req.body.publicationStatus;
     }
 
@@ -7040,6 +7686,12 @@ app.post(
       });
       return;
     }
+    if (lines.length - 1 > 250) {
+      res.status(400).json({
+        error: 'CSV import is limited to 250 books per request.',
+      });
+      return;
+    }
 
     const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
     const titleIdx = headers.indexOf('title');
@@ -7061,16 +7713,19 @@ app.post(
     for (let i = 1; i < lines.length; i++) {
       const cols = parseCsvLine(lines[i]);
       const rowTitle = sanitizeText(cols[titleIdx], 180);
-      const rowPrice = Math.floor(Number(cols[priceIdx]) || 0);
-      const rowStock =
-        stockIdx > -1 ? Math.max(0, Math.floor(Number(cols[stockIdx]) || 0)) : 15;
+      const rawRowPrice = Number(cols[priceIdx]);
+      const rawRowStock = stockIdx > -1 ? Number(cols[stockIdx]) : 15;
+      const rowPrice = Number.isFinite(rawRowPrice) ? Math.floor(rawRowPrice) : 0;
+      const rowStock = Number.isFinite(rawRowStock)
+        ? Math.min(1_000_000, Math.max(0, Math.floor(rawRowStock)))
+        : -1;
       const rowCat =
         catIdx > -1 && cols[catIdx] ? sanitizeText(cols[catIdx], 80) : 'कादंबरी';
       const rowIsbn =
         isbnIdx > -1 && cols[isbnIdx] ? sanitizeText(cols[isbnIdx], 40) : undefined;
 
-      if (!rowTitle || rowPrice < 50) {
-        errors.push(`Row ${i + 1}: Invalid title or price (< ₹50).`);
+      if (!rowTitle || rowPrice < 50 || rowPrice > 1_000_000 || rowStock < 0) {
+        errors.push(`Row ${i + 1}: Invalid title, price (₹50–₹1,000,000), or stock.`);
         continue;
       }
 
@@ -7081,16 +7736,39 @@ app.post(
       );
 
       if (existing) {
+        const prevStock = existing.stock;
         existing.price = rowPrice;
         existing.stock = rowStock;
+        existing.availability =
+          rowStock === 0
+            ? 'out_of_stock'
+            : rowStock <= 5
+            ? 'limited_stock'
+            : 'in_stock';
         existing.category = rowCat;
         if (rowIsbn) existing.isbn = rowIsbn;
+        if (rowStock !== prevStock) {
+          inventoryMovementsStore.unshift({
+            id: `inv-${Date.now()}-${generateOpaqueToken(4)}`,
+            timestamp: new Date().toISOString(),
+            bookId: existing.id,
+            bookTitle: existing.title,
+            isbn: existing.isbn,
+            type: 'adjustment',
+            delta: rowStock - prevStock,
+            previousStock: prevStock,
+            newStock: rowStock,
+            reason: `CSV import stock update (${prevStock} → ${rowStock})`,
+            actorEmail: admin.email,
+          });
+        }
         importedCount++;
       } else {
-        const id = `book-csv-${Date.now()}-${i}`;
+        const randSuffix = generateOpaqueToken(3);
+        const id = `book-csv-${Date.now()}-${randSuffix}`;
         booksStore.unshift({
           id,
-          slug: `book-${Date.now()}-${i}`,
+          slug: `book-${Date.now()}-${randSuffix}`,
           title: rowTitle,
           transliteratedTitle: rowTitle,
           authorId: authorsStore[0]?.id || 'author-digambar-kadam',
@@ -7140,63 +7818,18 @@ app.post(
       }
     }
 
-    res.json({ importedCount, errors, totalBooks: booksStore.length });
-  }
-);
-
-app.post(
-  '/api/admin/inventory/adjust',
-  requirePermission('admin:books:moderate'),
-  (req: AuthenticatedRequest, res: Response) => {
-    const admin = req.authUser!;
-    const bookId = sanitizeText(req.body?.bookId, 80);
-    const delta = Math.floor(Number(req.body?.delta) || 0);
-    const reason =
-      sanitizeText(req.body?.reason, 240) || 'Manual administrative stock audit';
-    const type: InventoryMovementRecord['type'] = [
-      'stock_in',
-      'stock_out',
-      'damaged',
-      'returned',
-      'manual_adjustment',
-    ].includes(req.body?.type)
-      ? req.body.type
-      : delta >= 0
-      ? 'stock_in'
-      : 'manual_adjustment';
-
-    const book = booksStore.find((b) => b.id === bookId);
-    if (!book) {
-      res.status(404).json({ error: 'Book not found.' });
-      return;
-    }
-
-    const prevStock = book.stock;
-    const newStock = Math.max(0, prevStock + delta);
-    book.stock = newStock;
-    book.availability =
-      newStock === 0
-        ? 'out_of_stock'
-        : newStock <= 5
-        ? 'limited_stock'
-        : 'in_stock';
-
-    const movement: InventoryMovementRecord = {
-      id: `inv-${Date.now()}-${generateOpaqueToken(2)}`,
-      timestamp: new Date().toISOString(),
-      bookId: book.id,
-      bookTitle: book.title,
-      isbn: book.isbn,
-      type,
-      delta: newStock - prevStock,
-      previousStock: prevStock,
-      newStock,
-      reason,
+    recordSecurityAudit({
+      actorUserId: admin.id,
       actorEmail: admin.email,
-    };
+      actorRole: admin.role,
+      ipAddress: req.ip || '127.0.0.1',
+      action: 'ADMIN_BOOKS_CSV_IMPORTED',
+      targetType: 'book',
+      outcome: 'success',
+      details: `Imported/updated ${importedCount} book(s) via CSV (${errors.length} error(s)).`,
+    });
 
-    inventoryMovementsStore.unshift(movement);
-    res.json({ book, movement });
+    res.json({ importedCount, errors, totalBooks: booksStore.length });
   }
 );
 
@@ -7235,8 +7868,8 @@ app.post(
 
     const nowDate = new Date().toISOString().slice(0, 10);
     const newArticle: EditorialArticle = {
-      id: `art-${Date.now()}`,
-      slug: `vachankatta-${Date.now().toString().slice(-6)}`,
+      id: `art-${Date.now()}-${generateOpaqueToken(4)}`,
+      slug: `vachankatta-${Date.now().toString().slice(-6)}-${generateOpaqueToken(2)}`,
       title,
       subtitle: sanitizeText(req.body?.subtitle, 220) || summary,
       transliteratedTitle: sanitizeText(req.body?.transliteratedTitle, 180) || title,
@@ -7430,31 +8063,47 @@ app.post(
   '/api/admin/promotions',
   requirePermission('admin:orders:manage'),
   (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.authUser!;
     const code = sanitizeText(req.body?.code, 30)
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
     const title = sanitizeText(req.body?.title, 120);
-    const discountValue = Math.max(1, Math.floor(Number(req.body?.discountValue) || 10));
     const discountType: PromotionRecord['discountType'] =
       req.body?.discountType === 'fixed_amount' ? 'fixed_amount' : 'percentage';
+    const rawDiscount = Number(req.body?.discountValue ?? 10);
+    const rawMinSubtotal = Number(req.body?.minOrderSubtotal ?? 300);
+    const maxDiscount = discountType === 'percentage' ? 100 : 100_000;
 
     if (code.length < 3 || !title) {
       res.status(400).json({ error: 'Valid promo code and title are required.' });
       return;
     }
+    if (
+      !Number.isFinite(rawDiscount) ||
+      rawDiscount < 1 ||
+      rawDiscount > maxDiscount ||
+      !Number.isFinite(rawMinSubtotal) ||
+      rawMinSubtotal < 0 ||
+      rawMinSubtotal > 1_000_000
+    ) {
+      res.status(400).json({ error: 'Invalid discountValue or minOrderSubtotal bounds.' });
+      return;
+    }
+    if (promotionsStore.some((p) => p.code.toUpperCase() === code)) {
+      res.status(409).json({ error: `Promo code '${code}' already exists.` });
+      return;
+    }
 
+    const discountValue = Math.floor(rawDiscount);
     const nowIso = new Date().toISOString();
     const promo: PromotionRecord = {
-      id: `promo-${Date.now()}`,
+      id: `promo-${Date.now()}-${generateOpaqueToken(4)}`,
       code,
       title,
       description: sanitizeText(req.body?.description, 240) || title,
       discountType,
       discountValue,
-      minOrderSubtotal: Math.max(
-        0,
-        Math.floor(Number(req.body?.minOrderSubtotal) || 300)
-      ),
+      minOrderSubtotal: Math.floor(rawMinSubtotal),
       active: true,
       startsAt: nowIso,
       usedCount: 0,
@@ -7463,6 +8112,17 @@ app.post(
     };
 
     promotionsStore.unshift(promo);
+    recordSecurityAudit({
+      actorUserId: admin.id,
+      actorEmail: admin.email,
+      actorRole: admin.role,
+      ipAddress: req.ip || '127.0.0.1',
+      action: 'ADMIN_PROMOTION_CREATED',
+      targetType: 'system',
+      targetId: promo.id,
+      outcome: 'success',
+      details: `Created promo '${promo.code}' (${promo.discountType}: ${promo.discountValue}).`,
+    });
     res.status(201).json({ promotion: promo });
   }
 );
@@ -7502,6 +8162,18 @@ app.post('/api/analytics/event', (req, res) => {
     recordAnalytics(eventType, entitySlug || undefined, cleanMeta);
   }
   res.json({ ok: true });
+});
+
+// Global Express JSON error handler: never expose stack traces or internal details
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  if (res.headersSent) return;
+  const syntaxErr = err as { type?: string; status?: number };
+  if (syntaxErr?.type === 'entity.parse.failed' || syntaxErr?.status === 400) {
+    res.status(400).json({ error: 'Malformed JSON request body.' });
+    return;
+  }
+  console.error('[Akath] Unhandled server error:', err instanceof Error ? err.message : 'unknown');
+  res.status(500).json({ error: 'Internal server error.' });
 });
 
 async function startServer() {

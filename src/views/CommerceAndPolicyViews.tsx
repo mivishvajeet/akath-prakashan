@@ -18,6 +18,7 @@ import {
   validateIndianPhone,
   validateIndianPinCode,
 } from '../utils/validation';
+import { authFetch } from '../utils/authSession';
 import {
   Trash2,
   ArrowRight,
@@ -935,10 +936,8 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
   ) => {
     setCfStatusMsg(null);
     try {
-      const res = await fetch('/api/payments/create', {
+      const res = await authFetch('/api/payments/create', {
         method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           orderId: order.id,
           channel,
@@ -976,13 +975,13 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     let active = true;
     const poll = window.setInterval(async () => {
       try {
-        const res = await fetch(
-          `/api/payments/${encodeURIComponent(
-            pendingOrder.id
-          )}/status?guestAccessToken=${encodeURIComponent(
-            pendingOrder.guestAccessToken || ''
-          )}`,
-          { credentials: 'include' }
+        const res = await authFetch(
+          `/api/payments/${encodeURIComponent(pendingOrder.id)}/status`,
+          {
+            headers: pendingOrder.guestAccessToken
+              ? { 'X-Guest-Access-Token': pendingOrder.guestAccessToken }
+              : undefined,
+          }
         );
         if (!res.ok || !active) return;
         const data = await res.json();
@@ -1012,12 +1011,10 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
     setSubmitting(true);
     setCfStatusMsg(null);
     try {
-      const res = await fetch(
+      const res = await authFetch(
         `/api/payments/${encodeURIComponent(pendingOrder.id)}/reconcile`,
         {
           method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             guestAccessToken: pendingOrder.guestAccessToken,
             simulateOutcome,
@@ -1424,27 +1421,31 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-3 sm:gap-4">
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handlePaymentVerification('success')}
-                      className="w-full sm:w-auto min-h-[46px] px-6 py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[15px] font-semibold transition-colors shadow-xs text-center cursor-pointer"
-                    >
-                      {lang === 'mr'
-                        ? `पेमेंट यशस्वी करा (₹${pendingOrder.grandTotal})`
-                        : `Complete Verified Payment (₹${pendingOrder.grandTotal})`}
-                    </button>
+                    {import.meta.env.DEV && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => handlePaymentVerification('success')}
+                          className="w-full sm:w-auto min-h-[46px] px-6 py-3.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-[15px] font-semibold transition-colors shadow-xs text-center cursor-pointer"
+                        >
+                          {lang === 'mr'
+                            ? `पेमेंट यशस्वी करा (₹${pendingOrder.grandTotal})`
+                            : `Complete Verified Payment (₹${pendingOrder.grandTotal})`}
+                        </button>
 
-                    <button
-                      type="button"
-                      disabled={submitting}
-                      onClick={() => handlePaymentVerification('failed')}
-                      className="w-full sm:w-auto min-h-[46px] px-5 py-3.5 rounded-xl bg-white border border-red-300 text-red-700 text-[14px] font-semibold text-center cursor-pointer"
-                    >
-                      {lang === 'mr'
-                        ? 'पेमेंट अपयश तपासा (Retry चाचणी)'
-                        : 'Simulate Payment Failure (Test Retry)'}
-                    </button>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => handlePaymentVerification('failed')}
+                          className="w-full sm:w-auto min-h-[46px] px-5 py-3.5 rounded-xl bg-white border border-red-300 text-red-700 text-[14px] font-semibold text-center cursor-pointer"
+                        >
+                          {lang === 'mr'
+                            ? 'पेमेंट अपयश तपासा (Retry चाचणी)'
+                            : 'Simulate Payment Failure (Test Retry)'}
+                        </button>
+                      </>
+                    )}
 
                     <button
                       type="button"
@@ -1999,8 +2000,8 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   onLookupOrder,
 }) => {
   const { lang, t } = useLanguage();
-  const [orderNumber, setOrderNumber] = useState('AK-2026-1041');
-  const [contact, setContact] = useState('9823011223');
+  const [orderNumber, setOrderNumber] = useState('');
+  const [contact, setContact] = useState('');
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);

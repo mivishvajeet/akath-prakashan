@@ -85,12 +85,27 @@ export function computeCashfreeWebhookSignature(
     .digest('base64');
 }
 
+export function hasProcessedCashfreeWebhookEvent(eventKey: string): boolean {
+  return processedCashfreeEvents.has(eventKey);
+}
+
+export function markCashfreeWebhookEventProcessed(eventKey: string): void {
+  processedCashfreeEvents.set(eventKey, Date.now());
+  if (processedCashfreeEvents.size > 1000) {
+    const cutoff = Date.now() - 15 * 60 * 1000;
+    for (const [k, t] of processedCashfreeEvents.entries()) {
+      if (t < cutoff) processedCashfreeEvents.delete(k);
+    }
+  }
+}
+
 export function verifyCashfreeWebhookSignature(params: {
   signature?: string;
   timestamp?: string;
   rawBody: string;
   secret?: string;
   maxAgeMs?: number;
+  recordReplay?: boolean;
 }): { ok: boolean; reason?: string; eventKey?: string } {
   const cfg = getCashfreeConfig();
   const secret = (params.secret || cfg.webhookSecret || '').trim();
@@ -129,12 +144,8 @@ export function verifyCashfreeWebhookSignature(params: {
   if (processedCashfreeEvents.has(eventKey)) {
     return { ok: false, reason: 'Duplicate Cashfree webhook event replay detected.', eventKey };
   }
-  processedCashfreeEvents.set(eventKey, Date.now());
-  if (processedCashfreeEvents.size > 1000) {
-    const cutoff = Date.now() - 15 * 60 * 1000;
-    for (const [k, t] of processedCashfreeEvents.entries()) {
-      if (t < cutoff) processedCashfreeEvents.delete(k);
-    }
+  if (params.recordReplay !== false) {
+    markCashfreeWebhookEventProcessed(eventKey);
   }
   return { ok: true, eventKey };
 }
@@ -267,7 +278,17 @@ export async function createCashfreeUpiSession(input: {
     return record;
   }
 
-  // Sandbox preview fallback when CASHFREE_CLIENT_ID / CASHFREE_CLIENT_SECRET are not set in env
+  // Fail closed in production when Cashfree credentials are absent
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.ALLOW_SANDBOX_PAYMENT_SIMULATION !== 'true'
+  ) {
+    throw new Error(
+      'Payment gateway credentials (CASHFREE_CLIENT_ID / CASHFREE_CLIENT_SECRET) are not configured in production.'
+    );
+  }
+
+  // Sandbox preview fallback (non-production only) when Cashfree credentials are not set in env
   const sessionToken = `session_sandbox_${crypto.randomBytes(16).toString('hex')}`;
   const sandboxRef = `CF_SANDBOX_${input.orderNumber}`;
   const record: CashfreeOrderPaymentRecord = {
@@ -349,12 +370,17 @@ export async function verifyCashfreeOrderStatusRemote(
     (p) => String(p.payment_status || '').toUpperCase() === 'SUCCESS'
   );
   if (paid) {
+    const rawAmt = Number(paid.payment_amount);
+    const rawCurrency =
+      typeof paid.payment_currency === 'string'
+        ? paid.payment_currency.trim().toUpperCase()
+        : '';
     return {
-      verified: true,
+      verified: Number.isFinite(rawAmt) && rawAmt > 0 && rawCurrency === 'INR',
       status: 'success',
       cfPaymentId: paid.cf_payment_id ? String(paid.cf_payment_id) : undefined,
-      paidAmount: Number(paid.payment_amount || 0),
-      currency: String(paid.payment_currency || 'INR'),
+      paidAmount: Number.isFinite(rawAmt) ? rawAmt : 0,
+      currency: rawCurrency,
     };
   }
   const failed = payments.find((p) =>
@@ -400,7 +426,14 @@ export function hydrateCashfreeDurableState(state?: {
   if (!state) return;
   if (Array.isArray(state.payments)) {
     for (const p of state.payments) {
-      if (p && typeof p.id === 'string' && !cashfreePaymentsStore.some((x) => x.id === p.id)) {
+      if (!p || typeof p.id !== 'string') continue;
+      const existingIdx = cashfreePaymentsStore.findIndex((x) => x.id === p.id);
+      if (existingIdx !== -1) {
+        cashfreePaymentsStore[existingIdx] = {
+          ...cashfreePaymentsStore[existingIdx],
+          ...p,
+        };
+      } else {
         cashfreePaymentsStore.push(p);
       }
     }
